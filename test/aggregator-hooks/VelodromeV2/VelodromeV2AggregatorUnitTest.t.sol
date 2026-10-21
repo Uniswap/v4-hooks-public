@@ -1,0 +1,627 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {IAggregatorHook} from "../../../src/aggregator-hooks/interfaces/IAggregatorHook.sol";
+import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
+import {
+    VelodromeV2VolatileAggregator as Agg
+} from "../../../src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol";
+import {
+    IVelodromeV2Pool
+} from "../../../src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2Pool.sol";
+import {MockVelodromeV2Pool} from "./mocks/MockVelodromeV2Pool.sol";
+import {MockFeeOnTransferERC20} from "./mocks/MockFeeOnTransferERC20.sol";
+import {VelodromeV2StableAggregatorHarness} from "./mocks/VelodromeV2StableAggregatorHarness.sol";
+import {
+    VelodromeV2StableAggregator
+} from "../../../src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol";
+import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {HookMiner} from "../../../src/utils/HookMiner.sol";
+import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import {SafePoolSwapTest} from "../shared/SafePoolSwapTest.sol";
+import {VelodromeV2PoolMath} from "./VelodromeV2PoolMath.sol";
+import {VelodromeV2TestBase} from "./VelodromeV2TestBase.sol";
+
+/// @notice Behaviour shared by both Velodrome V2 hooks, run once per curve by the concrete suites below. Pricing is
+///         checked against the real Aerodrome pool bytecode and an independent port of its math; defensive paths use
+///         `MockVelodromeV2Pool`. Errors are referenced through the volatile hook: both hooks declare identical errors,
+///         so the selectors match.
+abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
+    using PoolIdLibrary for PoolKey;
+
+    MockERC20 public token0;
+    MockERC20 public token1;
+    address public pool;
+    PoolKey public poolKey;
+    PoolId public poolId;
+
+    function _stable() internal pure virtual returns (bool);
+    function _decimals() internal pure virtual returns (uint8 decimalsA, uint8 decimalsB);
+    function _reserveUnits() internal pure virtual returns (uint256 units0, uint256 units1);
+
+    function setUp() public {
+        _setUpInfra(_stable());
+        (uint8 decA, uint8 decB) = _decimals();
+        (token0, token1) = _sortedTokens(decA, decB);
+        pool = _deployRealPool(address(token0), address(token1), _stable());
+        (uint256 units0, uint256 units1) = _reserveUnits();
+        _seed(pool, units0 * 10 ** token0.decimals(), units1 * 10 ** token1.decimals());
+
+        poolKey = _poolKey(address(token0), address(token1));
+        poolId = poolKey.toId();
+        poolManager.initialize(poolKey, SQRT_PRICE_1_1);
+
+        _fundAndApprove(alice, token0, token1, type(uint128).max);
+    }
+
+    function _reserves(bool zeroForOne) internal view returns (uint256 reserveIn, uint256 reserveOut) {
+        (uint256 r0, uint256 r1,) = IVelodromeV2Pool(pool).getReserves();
+        (reserveIn, reserveOut) = zeroForOne ? (r0, r1) : (r1, r0);
+    }
+
+    function _tokenIn(bool zeroForOne) internal view returns (address) {
+        return zeroForOne ? address(token0) : address(token1);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Registration
+    // ---------------------------------------------------------------------------------------------------------------
+
+    function test_constants() public view {
+        assertEq(hook.STABLE(), _stable());
+        assertEq(hook.TICK_SPACING(), _stable() ? int24(2) : int24(1));
+        assertEq(hook.factory(), address(factory));
+    }
+
+    function test_registry() public view {
+        assertEq(hook.poolIdToExternalPool(poolId), pool);
+        assertEq(hook.initializedLength(), 1);
+        PoolKey memory stored = hook.initialized(0);
+        assertEq(PoolId.unwrap(stored.toId()), PoolId.unwrap(poolId));
+    }
+
+    function test_registry_secondPair() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        address pool2 = _deployRealPool(address(a), address(b), _stable());
+        _seed(pool2, 1_000 ether, 1_000 ether);
+        PoolKey memory key2 = _poolKey(address(a), address(b));
+        poolManager.initialize(key2, SQRT_PRICE_1_1);
+
+        assertEq(hook.initializedLength(), 2);
+        assertEq(PoolId.unwrap(hook.initialized(1).toId()), PoolId.unwrap(key2.toId()));
+        assertEq(hook.poolIdToExternalPool(key2.toId()), pool2);
+    }
+
+    function test_init_reverts_nativeCurrency() public {
+        PoolKey memory key = _poolKey(address(0), address(token1));
+        _initializeRevertsWith(key, abi.encodeWithSelector(Agg.NativeCurrencyNotSupported.selector));
+    }
+
+    function test_init_reverts_nonDynamicFee() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        _deployRealPool(address(a), address(b), _stable());
+        PoolKey memory key = _poolKey(address(a), address(b));
+        key.fee = 3000;
+        _initializeRevertsWith(key, abi.encodeWithSelector(Agg.ExternalPoolMismatch.selector));
+    }
+
+    function test_init_reverts_wrongTickSpacing() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        _deployRealPool(address(a), address(b), _stable());
+        PoolKey memory key = _poolKey(address(a), address(b));
+        key.tickSpacing = _stable() ? int24(1) : int24(2);
+        _initializeRevertsWith(key, abi.encodeWithSelector(Agg.ExternalPoolMismatch.selector));
+    }
+
+    function test_init_reverts_poolNotFound() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        // A pool of the other curve type exists, but not of this hook's.
+        _deployRealPool(address(a), address(b), !_stable());
+        _initializeRevertsWith(
+            _poolKey(address(a), address(b)), abi.encodeWithSelector(Agg.ExternalPoolNotFound.selector)
+        );
+    }
+
+    function test_init_reverts_stableFlagMismatch() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        // The factory returns a pool for this hook's curve type, but the pool reports the other one.
+        MockVelodromeV2Pool bad = new MockVelodromeV2Pool(address(a), address(b), !_stable(), address(factory));
+        factory.setPool(address(a), address(b), _stable(), address(bad));
+        _initializeRevertsWith(
+            _poolKey(address(a), address(b)), abi.encodeWithSelector(Agg.ExternalPoolMismatch.selector)
+        );
+
+        bad.setIdentity(address(a), address(b), _stable(), address(factory));
+        poolManager.initialize(_poolKey(address(a), address(b)), SQRT_PRICE_1_1);
+        assertEq(hook.initializedLength(), 2);
+    }
+
+    function test_init_reverts_tokenMismatch() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        MockVelodromeV2Pool bad = new MockVelodromeV2Pool(address(b), address(a), _stable(), address(factory));
+        factory.setPool(address(a), address(b), _stable(), address(bad));
+        _initializeRevertsWith(
+            _poolKey(address(a), address(b)), abi.encodeWithSelector(Agg.ExternalPoolMismatch.selector)
+        );
+    }
+
+    function test_init_reverts_factoryMismatch() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        MockVelodromeV2Pool bad = new MockVelodromeV2Pool(address(a), address(b), _stable(), address(0xbeef));
+        factory.setPool(address(a), address(b), _stable(), address(bad));
+        _initializeRevertsWith(
+            _poolKey(address(a), address(b)), abi.encodeWithSelector(Agg.ExternalPoolMismatch.selector)
+        );
+    }
+
+    /// @dev PoolKey fee and tickSpacing are fixed, so two V4 pools can only share an external pool if the pool's
+    ///      reported tokens change between registrations; the guard must still refuse the second registration.
+    function test_init_reverts_duplicateExternalPool() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        (MockERC20 c, MockERC20 d) = _sortedTokens(18, 18);
+        MockVelodromeV2Pool shared = new MockVelodromeV2Pool(address(a), address(b), _stable(), address(factory));
+        factory.setPool(address(a), address(b), _stable(), address(shared));
+        PoolKey memory key1 = _poolKey(address(a), address(b));
+        poolManager.initialize(key1, SQRT_PRICE_1_1);
+
+        shared.setIdentity(address(c), address(d), _stable(), address(factory));
+        factory.setPool(address(c), address(d), _stable(), address(shared));
+        _initializeRevertsWith(
+            _poolKey(address(c), address(d)),
+            abi.encodeWithSelector(Agg.PairAlreadyHasCanonicalPool.selector, key1.toId())
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Exact input
+    // ---------------------------------------------------------------------------------------------------------------
+
+    function _checkExactIn(bool zeroForOne, uint256 amountIn) internal {
+        VelodromeV2PoolMath.Pool memory ref = _ref(pool);
+        uint256 expected = VelodromeV2PoolMath.getAmountOut(ref, amountIn, zeroForOne);
+        assertEq(IVelodromeV2Pool(pool).getAmountOut(amountIn, _tokenIn(zeroForOne)), expected, "pool vs reference");
+
+        uint256 q = hook.quote(zeroForOne, -int256(amountIn), poolId);
+        assertEq(q, expected, "quote vs reference");
+
+        (uint256 paid, uint256 received) = _swap(poolKey, zeroForOne, -int256(amountIn));
+        assertEq(paid, amountIn, "paid");
+        assertEq(received, q, "received vs quote");
+    }
+
+    function test_exactIn_zeroForOne() public {
+        (uint256 reserveIn,) = _reserves(true);
+        _checkExactIn(true, reserveIn / 100);
+    }
+
+    function test_exactIn_oneForZero() public {
+        (uint256 reserveIn,) = _reserves(false);
+        _checkExactIn(false, reserveIn / 100);
+    }
+
+    /// @dev Inputs whose fee does not divide evenly: the pool floors `amountIn * fee / 10_000` before the curve.
+    function test_exactIn_feeFirstRounding() public {
+        factory.setFee(_stable(), 30);
+        _checkExactIn(true, 7 * 10 ** token0.decimals() + 3333);
+        _checkExactIn(false, 7 * 10 ** token1.decimals() + 3333);
+    }
+
+    function test_exactIn_largeTrade() public {
+        (uint256 reserveIn,) = _reserves(true);
+        _checkExactIn(true, reserveIn * 3);
+    }
+
+    function test_exactIn_customFee() public {
+        (uint256 reserveIn,) = _reserves(true);
+        uint256 amountIn = reserveIn / 1000;
+        uint256 before = hook.quote(true, -int256(amountIn), poolId);
+        factory.setCustomFee(pool, 0);
+        uint256 afterZeroFee = hook.quote(true, -int256(amountIn), poolId);
+        assertGt(afterZeroFee, before);
+        _checkExactIn(true, amountIn);
+    }
+
+    /// @dev A zero `amountSpecified` takes the exact-output branch (the PoolManager rejects zero swaps before the hook)
+    function test_quote_reverts_zeroAmount() public {
+        vm.expectRevert(Agg.AmountOutZero.selector);
+        hook.quote(true, 0, poolId);
+    }
+
+    /// @dev Dust that rounds to zero output must revert in the quote, as the pool's swap would. One wei of the
+    ///      higher-decimals token buys nothing of the lower-decimals one.
+    function test_exactIn_reverts_zeroOutput() public {
+        bool zeroForOne = token0.decimals() > token1.decimals();
+        vm.expectRevert(Agg.AmountOutZero.selector);
+        hook.quote(zeroForOne, -int256(1), poolId);
+        _swapRevertsWith(poolKey, zeroForOne, -int256(1), abi.encodeWithSelector(Agg.AmountOutZero.selector));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Exact output
+    // ---------------------------------------------------------------------------------------------------------------
+
+    function _checkExactOut(bool zeroForOne, uint256 amountOut) internal returns (uint256 q) {
+        q = hook.quote(zeroForOne, int256(amountOut), poolId);
+        VelodromeV2PoolMath.Pool memory ref = _ref(pool);
+        assertGe(VelodromeV2PoolMath.getAmountOut(ref, q, zeroForOne), amountOut, "quoted input underfills");
+
+        (uint256 paid, uint256 received) = _swap(poolKey, zeroForOne, int256(amountOut));
+        assertEq(received, amountOut, "received");
+        assertEq(paid, q, "paid vs quote");
+    }
+
+    function test_exactOut_zeroForOne() public {
+        (, uint256 reserveOut) = _reserves(true);
+        _checkExactOut(true, reserveOut / 100);
+    }
+
+    function test_exactOut_oneForZero() public {
+        (, uint256 reserveOut) = _reserves(false);
+        _checkExactOut(false, reserveOut / 100);
+    }
+
+    function test_exactOut_largeTrade() public {
+        (, uint256 reserveOut) = _reserves(true);
+        _checkExactOut(true, reserveOut * 9 / 10);
+    }
+
+    function test_exactOut_dust() public {
+        _checkExactOut(true, 1);
+        _checkExactOut(false, 1);
+    }
+
+    function test_exactOut_reverts_atReserve() public {
+        (, uint256 reserveOut) = _reserves(true);
+        vm.expectRevert(Agg.InsufficientLiquidity.selector);
+        hook.quote(true, int256(reserveOut), poolId);
+        _swapRevertsWith(poolKey, true, int256(reserveOut), abi.encodeWithSelector(Agg.InsufficientLiquidity.selector));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Live fee and pause
+    // ---------------------------------------------------------------------------------------------------------------
+
+    function test_feeChange_betweenQuoteAndSwap_exactIn() public {
+        (uint256 reserveIn,) = _reserves(true);
+        uint256 amountIn = reserveIn / 100;
+        uint256 staleQuote = hook.quote(true, -int256(amountIn), poolId);
+        factory.setFee(_stable(), 100);
+        uint256 freshQuote = hook.quote(true, -int256(amountIn), poolId);
+        assertLt(freshQuote, staleQuote);
+        (, uint256 received) = _swap(poolKey, true, -int256(amountIn));
+        assertEq(received, freshQuote);
+    }
+
+    function test_feeChange_betweenQuoteAndSwap_exactOut() public {
+        (, uint256 reserveOut) = _reserves(true);
+        uint256 amountOut = reserveOut / 50;
+        uint256 staleQuote = hook.quote(true, int256(amountOut), poolId);
+        factory.setFee(_stable(), 100);
+        uint256 freshQuote = hook.quote(true, int256(amountOut), poolId);
+        assertGt(freshQuote, staleQuote);
+        (uint256 paid, uint256 received) = _swap(poolKey, true, int256(amountOut));
+        assertEq(received, amountOut);
+        assertEq(paid, freshQuote);
+    }
+
+    function test_paused_quoteAndSwapRevert() public {
+        (uint256 reserveIn, uint256 reserveOut) = _reserves(true);
+        int256 exactIn = -int256(reserveIn / 100);
+        int256 exactOut = int256(reserveOut / 100);
+        factory.setPaused(true);
+        vm.expectRevert(Agg.FactoryPaused.selector);
+        hook.quote(true, exactIn, poolId);
+        vm.expectRevert(Agg.FactoryPaused.selector);
+        hook.quote(true, exactOut, poolId);
+        _swapRevertsWith(poolKey, true, exactIn, abi.encodeWithSelector(Agg.FactoryPaused.selector));
+        _swapRevertsWith(poolKey, true, exactOut, abi.encodeWithSelector(Agg.FactoryPaused.selector));
+
+        factory.setPaused(false);
+        _checkExactIn(true, uint256(-exactIn));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Full-fill guards (misbehaving pool)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    function _mockPool() internal returns (MockVelodromeV2Pool mock, PoolKey memory key) {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        mock = new MockVelodromeV2Pool(address(a), address(b), _stable(), address(factory));
+        factory.setPool(address(a), address(b), _stable(), address(mock));
+        a.mint(address(mock), 1_000 ether);
+        b.mint(address(mock), 1_000 ether);
+        mock.sync();
+        key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, a, b, 1_000_000 ether);
+    }
+
+    /// @dev Exact-out must never be quoted (or executed) as a partial fill: when no input within the bounded
+    ///      correction makes the pool's own pricing cover the output, both paths revert.
+    function test_exactOut_underfill_revertsInQuoteAndSwap() public {
+        (MockVelodromeV2Pool mock, PoolKey memory key) = _mockPool();
+        mock.setAmountOutOverride(1 ether - 1);
+        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
+        hook.quote(true, int256(1 ether), key.toId());
+        _swapRevertsWith(key, true, int256(1 ether), abi.encodeWithSelector(Agg.ExactOutputUnfillable.selector));
+
+        mock.setAmountOutOverride(1 ether);
+        hook.quote(true, int256(1 ether), key.toId());
+    }
+
+    function test_exactOut_shortDelivery_reverts() public {
+        (MockVelodromeV2Pool mock, PoolKey memory key) = _mockPool();
+        mock.setAmountOutOverride(type(uint128).max);
+        mock.setDeliveryShortfall(1);
+        _swapRevertsWith(key, true, int256(1 ether), abi.encodeWithSelector(Agg.UnexpectedSwapOutputDelta.selector));
+    }
+
+    function test_exactIn_zeroOutput_revertsInQuoteAndSwap() public {
+        (MockVelodromeV2Pool mock, PoolKey memory key) = _mockPool();
+        mock.setAmountOutOverride(0);
+        vm.expectRevert(Agg.AmountOutZero.selector);
+        hook.quote(true, -int256(1 ether), key.toId());
+        _swapRevertsWith(key, true, -int256(1 ether), abi.encodeWithSelector(Agg.AmountOutZero.selector));
+    }
+
+    function test_exactIn_outputAtReserve_revertsInQuoteAndSwap() public {
+        (MockVelodromeV2Pool mock, PoolKey memory key) = _mockPool();
+        mock.setAmountOutOverride(1_000 ether);
+        vm.expectRevert(Agg.InsufficientLiquidity.selector);
+        hook.quote(true, -int256(1 ether), key.toId());
+        _swapRevertsWith(key, true, -int256(1 ether), abi.encodeWithSelector(Agg.InsufficientLiquidity.selector));
+    }
+
+    function test_emptyReserves_revert() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        MockVelodromeV2Pool mock = new MockVelodromeV2Pool(address(a), address(b), _stable(), address(factory));
+        factory.setPool(address(a), address(b), _stable(), address(mock));
+        PoolKey memory key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        vm.expectRevert(Agg.InsufficientLiquidity.selector);
+        hook.quote(true, -int256(1 ether), key.toId());
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Fee-on-transfer input
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// @notice Real pool whose token0 is taxed `taxBps` on transfers out of the PoolManager
+    function _taxedPool(uint256 taxBps) internal returns (address p, PoolKey memory key, MockFeeOnTransferERC20 taxed) {
+        MockFeeOnTransferERC20 a = new MockFeeOnTransferERC20("Taxed", "TAX", 18);
+        MockERC20 b = new MockERC20("Plain", "PLN", 18);
+        p = _deployRealPool(address(a), address(b), _stable());
+        _seed(p, 1_000_000 ether, 1_000_000 ether);
+        (MockERC20 t0, MockERC20 t1) = address(a) < address(b) ? (MockERC20(a), b) : (b, MockERC20(a));
+        key = _poolKey(address(t0), address(t1));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, t0, t1, type(uint128).max);
+        a.setTax(address(poolManager), taxBps);
+        taxed = a;
+    }
+
+    /// @dev Exact-in prices the input that actually reaches the pool, so a taxed input still fills (for less than the
+    ///      nominal quote, which a router minimum-output check would catch).
+    function test_exactIn_feeOnTransferInput_pricesArrivedAmount() public {
+        (address p, PoolKey memory key, MockFeeOnTransferERC20 taxed) = _taxedPool(100);
+        bool zeroForOne = Currency.unwrap(key.currency0) == address(taxed);
+        uint256 amountIn = 1_000 ether;
+        uint256 nominal = hook.quote(zeroForOne, -int256(amountIn), key.toId());
+        uint256 expected = IVelodromeV2Pool(p).getAmountOut(amountIn * 99 / 100, address(taxed));
+
+        (uint256 paid, uint256 received) = _swap(key, zeroForOne, -int256(amountIn));
+        assertEq(paid, amountIn);
+        assertEq(received, expected);
+        assertLt(received, nominal);
+    }
+
+    function test_exactIn_feeOnTransferInput_nothingArrives_reverts() public {
+        (, PoolKey memory key, MockFeeOnTransferERC20 taxed) = _taxedPool(10_000);
+        bool zeroForOne = Currency.unwrap(key.currency0) == address(taxed);
+        _swapRevertsWith(key, zeroForOne, -int256(1 ether), abi.encodeWithSelector(Agg.AmountInZero.selector));
+    }
+
+    /// @dev Exact-out sends the computed input; a taxed input leaves the pool short and its invariant check reverts.
+    function test_exactOut_feeOnTransferInput_reverts() public {
+        (, PoolKey memory key, MockFeeOnTransferERC20 taxed) = _taxedPool(100);
+        bool zeroForOne = Currency.unwrap(key.currency0) == address(taxed);
+        hook.quote(zeroForOne, int256(1_000 ether), key.toId());
+        SwapParams memory params = _swapParams(zeroForOne, int256(1_000 ether));
+        SafePoolSwapTest.TestSettings memory settings =
+            SafePoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false});
+        vm.prank(alice);
+        vm.expectRevert();
+        swapRouter.swap(key, params, settings, "");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Views
+    // ---------------------------------------------------------------------------------------------------------------
+
+    function test_pseudoTotalValueLocked() public view {
+        (uint256 a0, uint256 a1) = hook.pseudoTotalValueLocked(poolId);
+        (uint256 r0, uint256 r1,) = IVelodromeV2Pool(pool).getReserves();
+        assertEq(a0, r0);
+        assertEq(a1, r1);
+    }
+
+    function test_unknownPool_reverts() public {
+        PoolId unknown = PoolId.wrap(bytes32(uint256(1)));
+        vm.expectRevert(IAggregatorHook.PoolDoesNotExist.selector);
+        hook.quote(true, -int256(1), unknown);
+        vm.expectRevert(IAggregatorHook.PoolDoesNotExist.selector);
+        hook.pseudoTotalValueLocked(unknown);
+    }
+
+    function test_receive_reverts() public {
+        vm.deal(address(this), 1 ether);
+        (bool ok,) = address(hook).call{value: 1}("");
+        assertFalse(ok);
+    }
+}
+
+/// @notice Volatile (`x*y`) hook on an 18/6-decimal pair
+contract VelodromeV2VolatileAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
+    function _stable() internal pure override returns (bool) {
+        return false;
+    }
+
+    function _decimals() internal pure override returns (uint8, uint8) {
+        return (18, 6);
+    }
+
+    function _reserveUnits() internal pure override returns (uint256, uint256) {
+        return (1_000, 3_000_000);
+    }
+
+    /// @dev The closed-form input is exact: one wei less no longer buys the requested output.
+    function test_exactOut_closedFormIsMinimal() public {
+        uint256[5] memory divisors = [type(uint256).max, 1e9, 1e6, 1e3, 3];
+        for (uint256 i; i < divisors.length; ++i) {
+            for (uint256 dir; dir < 2; ++dir) {
+                bool zeroForOne = dir == 0;
+                (, uint256 reserveOut) = _reserves(zeroForOne);
+                uint256 amountOut = reserveOut / divisors[i] + 1;
+                uint256 q = hook.quote(zeroForOne, int256(amountOut), poolId);
+                address tokenIn = _tokenIn(zeroForOne);
+                assertGe(IVelodromeV2Pool(pool).getAmountOut(q, tokenIn), amountOut);
+                assertLt(IVelodromeV2Pool(pool).getAmountOut(q - 1, tokenIn), amountOut);
+            }
+        }
+    }
+
+    function test_exactOut_closedFormIsMinimal_acrossFees() public {
+        uint256[4] memory fees = [uint256(0), 1, 30, 300];
+        for (uint256 i; i < fees.length; ++i) {
+            factory.setFee(false, fees[i]);
+            uint256 q = hook.quote(true, int256(777_777), poolId);
+            assertGe(IVelodromeV2Pool(pool).getAmountOut(q, address(token0)), 777_777);
+            assertLt(IVelodromeV2Pool(pool).getAmountOut(q - 1, address(token0)), 777_777);
+        }
+    }
+}
+
+/// @notice Stable (`x^3y+y^3x`) hook on a 6/18-decimal pair, exercising decimal normalization
+contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
+    function _stable() internal pure override returns (bool) {
+        return true;
+    }
+
+    function _decimals() internal pure override returns (uint8, uint8) {
+        return (6, 18);
+    }
+
+    function _reserveUnits() internal pure override returns (uint256, uint256) {
+        return (1_000_000, 1_200_000);
+    }
+
+    /// @dev The curve inversion lands on (or within a few units of) the smallest input the pool accepts.
+    function test_exactOut_solverIsTight() public {
+        uint256[5] memory divisors = [type(uint256).max, 1e9, 1e6, 1e3, 3];
+        for (uint256 i; i < divisors.length; ++i) {
+            for (uint256 dir; dir < 2; ++dir) {
+                bool zeroForOne = dir == 0;
+                (, uint256 reserveOut) = _reserves(zeroForOne);
+                uint256 amountOut = reserveOut / divisors[i] + 1;
+                uint256 q = hook.quote(zeroForOne, int256(amountOut), poolId);
+                address tokenIn = _tokenIn(zeroForOne);
+                assertGe(IVelodromeV2Pool(pool).getAmountOut(q, tokenIn), amountOut);
+                assertLt(IVelodromeV2Pool(pool).getAmountOut(q - 1, tokenIn), amountOut);
+            }
+        }
+    }
+
+    function test_exactOut_balancedEighteenDecimals() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        address p = _deployRealPool(address(a), address(b), true);
+        _seed(p, 5_000_000 ether, 5_000_000 ether);
+        PoolKey memory key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, a, b, type(uint128).max);
+
+        uint256 q = hook.quote(true, int256(1_000_000 ether), PoolIdLibrary.toId(key));
+        assertGe(IVelodromeV2Pool(p).getAmountOut(q, address(a)), 1_000_000 ether);
+        (uint256 paid, uint256 received) = _swap(key, true, int256(1_000_000 ether));
+        assertEq(received, 1_000_000 ether);
+        assertEq(paid, q);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Curve inversion edge branches (inputs found with an integer-exact port of the solver)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    function _harness() internal returns (VelodromeV2StableAggregatorHarness h) {
+        uint160 flags = uint160(
+            Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.BEFORE_INITIALIZE_FLAG
+                | Hooks.BEFORE_ADD_LIQUIDITY_FLAG
+        );
+        bytes memory args = abi.encode(poolManager, address(factory), "harness");
+        (, bytes32 salt) =
+            HookMiner.find(address(this), flags, type(VelodromeV2StableAggregatorHarness).creationCode, args);
+        h = new VelodromeV2StableAggregatorHarness{salt: salt}(poolManager, address(factory), "harness");
+    }
+
+    /// @dev Newton step rounds to zero from below while still short of `xy`: nudge up by one and continue.
+    function test_solver_roundsUpFromBelow() public {
+        VelodromeV2StableAggregatorHarness h = _harness();
+        uint256 x0 = 118012326071443387;
+        uint256 xy = 6564888113124508909051;
+        uint256 y = h.solveCurve(x0, xy, 1622754760131788746);
+        assertEq(y, 38173789045457870715);
+        assertGe(h.curve(x0, y), xy);
+        assertLt(h.curve(x0, y - 1), xy);
+    }
+
+    /// @dev Newton step rounds to zero from above while one less still satisfies `xy`: nudge down by one.
+    function test_solver_roundsDownFromAbove() public {
+        VelodromeV2StableAggregatorHarness h = _harness();
+        uint256 x0 = 196004323295047654;
+        uint256 xy = 7283593460259668758;
+        uint256 y = h.solveCurve(x0, xy, 7486799799099308966);
+        assertEq(y, 3333191753532854937);
+        assertGe(h.curve(x0, y), xy);
+        assertLt(h.curve(x0, y - 1), xy);
+    }
+
+    /// @dev The iteration is bounded; a start that cannot converge in time reverts instead of returning a guess.
+    function test_solver_reverts_noConvergence() public {
+        VelodromeV2StableAggregatorHarness h = _harness();
+        vm.expectRevert(VelodromeV2StableAggregator.SolverDidNotConverge.selector);
+        h.solveCurve(105000029298148089, 241376271106253665, 664825283518602957);
+    }
+
+    /// @dev An output too small to move the normalized output balance (tokens above 18 decimals) needs no input
+    ///      beyond the minimum unit; the confirmation step then prices it.
+    function test_stableNetInput_noMovement_returnsOne() public {
+        VelodromeV2StableAggregatorHarness h = _harness();
+        uint256 x = 1_000 ether;
+        uint256 y = 1_200 ether;
+        assertEq(h.stableNetInput(h.curve(x, y), x, y, 1e18), 1);
+    }
+
+    function test_exactOut_outputAboveEighteenDecimals() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(24, 18);
+        address p = _deployRealPool(address(a), address(b), true);
+        _seed(p, 1_000_000 * 10 ** a.decimals(), 1_000_000 * 10 ** b.decimals());
+        PoolKey memory key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, a, b, type(uint128).max);
+
+        // Buy 1 raw unit of the 24-decimal token, then a sizeable amount, in both directions.
+        uint256[2] memory outs = [uint256(1), 50_000];
+        for (uint256 i; i < outs.length; ++i) {
+            bool zeroForOne = Currency.unwrap(key.currency1) == address(a);
+            MockERC20 out =
+                zeroForOne ? MockERC20(Currency.unwrap(key.currency1)) : MockERC20(Currency.unwrap(key.currency0));
+            uint256 amountOut = i == 0 ? 1 : outs[i] * 10 ** out.decimals();
+            uint256 q = hook.quote(zeroForOne, int256(amountOut), PoolIdLibrary.toId(key));
+            (uint256 paid, uint256 received) = _swap(key, zeroForOne, int256(amountOut));
+            assertEq(received, amountOut);
+            assertEq(paid, q);
+        }
+    }
+}

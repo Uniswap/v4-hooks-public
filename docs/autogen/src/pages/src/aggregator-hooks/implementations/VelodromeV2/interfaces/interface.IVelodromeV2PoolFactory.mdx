@@ -1,0 +1,82 @@
+---
+title: "IVelodromeV2PoolFactory"
+description: "Minimal subset of the Velodrome V2 / Aerodrome `PoolFactory` surface"
+---
+
+# IVelodromeV2PoolFactory
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/62fe52ac2dfc73737a491a8968fe2ac95a2f4c65/src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2PoolFactory.sol)
+
+Minimal subset of the Velodrome V2 / Aerodrome `PoolFactory` surface
+
+## Functions
+
+<a id="getpool-address-address-bool"></a>
+
+### getPool
+
+Returns the pool for a token pair and curve type, or address(0) if none exists (token order agnostic)
+
+```solidity
+function getPool(address tokenA, address tokenB, bool stable) external view returns (address);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| tokenA | `address` |  |
+| tokenB | `address` |  |
+| stable | `bool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `address` |  |
+
+<a id="getfee-address-bool"></a>
+
+### getFee
+
+Swap fee for `pool` in basis points (custom per-pool override, else the stable/volatile default)
+
+<i>
+
+Mutable by the factory's fee manager; capped at `MAX_FEE` (300 = 3%) by the factory
+
+</i>
+
+```solidity
+function getFee(address pool, bool stable) external view returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| stable | `bool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="ispaused"></a>
+
+### isPaused
+
+When true, every pool created by this factory rejects swaps
+
+```solidity
+function isPaused() external view returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+

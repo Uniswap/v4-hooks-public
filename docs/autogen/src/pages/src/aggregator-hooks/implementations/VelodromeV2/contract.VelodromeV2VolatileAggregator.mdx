@@ -1,0 +1,500 @@
+---
+title: "VelodromeV2VolatileAggregator"
+description: "Singleton hook aggregating liquidity from Velodrome V2–lineage volatile (`x*y`, \"vAMM\") pools, e.g. Aerodrome's classic volatile pools on Base, resolved via `factory.getPool(tokenA, tokenB, false)`"
+---
+
+# VelodromeV2VolatileAggregator
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/62fe52ac2dfc73737a491a8968fe2ac95a2f4c65/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
+
+**Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
+
+**Title:** VelodromeV2VolatileAggregator
+
+Singleton hook aggregating liquidity from Velodrome V2–lineage volatile (`x*y`, "vAMM") pools, e.g.
+Aerodrome's classic volatile pools on Base, resolved via `factory.getPool(tokenA, tokenB, false)`
+
+<i>
+
+PoolKey encoding: `fee` must be `LPFeeLibrary.DYNAMIC_FEE_FLAG` (the external fee is per-pool and mutable;
+the V4 LP fee is never charged because this hook fills the whole swap) and `tickSpacing` must be
+`TICK_SPACING`. Routing is keyed by currency pair only.
+The swap fee is read live from `factory.getFee(pool, false)` on every quote and swap.
+
+</i>
+
+## Constants
+
+### STABLE
+
+Curve type served by this hook (volatile `x*y`)
+
+```solidity
+bool public constant STABLE = false;
+```
+
+### TICK_SPACING
+
+The only PoolKey tickSpacing accepted by this hook
+
+```solidity
+int24 public constant TICK_SPACING = 1;
+```
+
+### FEE_DENOMINATOR
+
+Velodrome V2 fees are expressed in basis points
+
+```solidity
+uint256 internal constant FEE_DENOMINATOR = 10_000;
+```
+
+### MAX_EXACT_OUT_CORRECTIONS
+
+Maximum number of upward corrections applied to an exact-output input before giving up
+
+```solidity
+uint256 internal constant MAX_EXACT_OUT_CORRECTIONS = 8;
+```
+
+### factory
+
+Velodrome V2 PoolFactory used for pool resolution, fees and the pause flag
+
+```solidity
+address public immutable factory;
+```
+
+## State Variables
+
+### poolIdToExternalPool
+
+External pool per registered Uniswap V4 pool
+
+```solidity
+mapping(PoolId => address) public poolIdToExternalPool;
+```
+
+### _canonicalPoolKeyByAddress
+
+```solidity
+mapping(address => PoolKey) private _canonicalPoolKeyByAddress;
+```
+
+### _initializedPools
+
+PoolKeys of all pools initialized with this hook, in initialization order
+
+```solidity
+PoolKey[] internal _initializedPools;
+```
+
+## Functions
+
+<a id="constructor-ipoolmanager-address-string"></a>
+
+### constructor
+
+```solidity
+constructor(IPoolManager manager, address poolFactory, string memory hookVersion)
+        BaseAggregatorHook(manager, hookVersion);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| manager | `IPoolManager` | PoolManager |
+| poolFactory | `address` | Velodrome V2 PoolFactory (`getPool(tokenA, tokenB, stable)`) |
+| hookVersion | `string` | Display version string |
+
+<a id="pseudototalvaluelocked-poolid"></a>
+
+### pseudoTotalValueLocked
+
+Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the aggregated pool
+
+```solidity
+function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` | The pool ID of the UniswapV4 pool |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amount0 | `uint256` | The amount of token0 in the aggregated pool |
+| amount1 | `uint256` | The amount of token1 in the aggregated pool |
+
+<a id="initializedlength"></a>
+
+### initializedLength
+
+Number of pools initialized with this hook
+
+```solidity
+function initializedLength() external view returns (uint256);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="initialized-uint256"></a>
+
+### initialized
+
+Returns the PoolKey of an initialized pool
+
+```solidity
+function initialized(uint256 index) external view returns (PoolKey memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| index | `uint256` | The pool index (in initialization order) |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `PoolKey` |  |
+
+<a id="_rawquote-bool-int256-poolid"></a>
+
+### _rawQuote
+
+Returns the raw quote from the underlying liquidity source without protocol fees
+
+<i>
+
+Prices through `_computeSwap`, the same helper the swap path uses, so a quote is only returned for a
+swap that would fully fill. Does not account for fee-on-transfer input tokens: for such tokens the actual
+output is lower than quoted because the pool receives less than the nominal input amount. Integrators
+that pass the quoted value as a router minimum-output check will see the swap revert on shortfall; no
+funds are lost.
+
+</i>
+
+```solidity
+function _rawQuote(bool zeroToOne, int256 amountSpecified, PoolId poolId)
+        internal
+        view
+        override
+        returns (uint256 amountUnspecified);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| zeroToOne | `bool` | Whether the swap is from token0 to token1 |
+| amountSpecified | `int256` | The amount specified (negative for exact-in, positive for exact-out) |
+| poolId | `PoolId` | The pool ID |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountUnspecified | `uint256` | The raw unspecified amount before protocol fee adjustment |
+
+<a id="_beforeinitialize-address-poolkey-uint160"></a>
+
+### _beforeInitialize
+
+```solidity
+function _beforeInitialize(address, PoolKey calldata key, uint160) internal override returns (bytes4);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `address` |  |
+| key | `PoolKey` |  |
+| _ | `uint160` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bytes4` |  |
+
+<a id="_conductswap-currency-currency-swapparams-poolid"></a>
+
+### _conductSwap
+
+Abstract function for contracts to implement conducting the swap on the aggregated liquidity source
+
+<i>
+
+Optimistic-transfer swap: the input is sent from the PoolManager straight to the pool, then the pool sends
+the output to the PoolManager and checks its invariant. Exact-in measures the input that actually arrived
+(fee-on-transfer) before pricing. Exact-out does not support fee-on-transfer input (the pool's `K` check
+reverts) and reverts unless exactly the requested output reaches the PoolManager.
+
+</i>
+
+```solidity
+function _conductSwap(Currency settleCurrency, Currency takeCurrency, SwapParams calldata params, PoolId poolId)
+        internal
+        override
+        returns (uint256 amountSettle, uint256 amountTake, bool hasSettled);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| settleCurrency | `Currency` | The currency to be settled on the V4 PoolManager (swapper's output currency) |
+| takeCurrency | `Currency` | The currency to be taken from the V4 PoolManager (swapper's input currency) |
+| params | `SwapParams` | The swap parameters |
+| poolId | `PoolId` | The V4 Pool ID |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountSettle | `uint256` | The amount of the currency being settled (swapper's output amount) |
+| amountTake | `uint256` | The amount of the currency being taken (swapper's input amount) |
+| hasSettled | `bool` | Whether the swap has been settled inside of the _conductSwap function |
+
+<a id="_computeswap-address-address-bool-bool-uint256"></a>
+
+### _computeSwap
+
+Prices a swap on `pool`; the single source of truth shared by the quote and swap paths
+
+<i>
+
+Enforces the full-fill invariants for both swap types, so a quote never prices a swap the pool would
+partially fill or reject: the factory must not be paused; exact-in must produce a non-zero output below
+the output reserve (priced by the pool's own `getAmountOut`, which mirrors its `K` check); exact-out must be
+below the output reserve and the returned input must make `getAmountOut(amountIn) >= amountOut`.
+
+</i>
+
+```solidity
+function _computeSwap(address pool, address tokenIn, bool zeroForOne, bool exactInput, uint256 amount)
+        internal
+        view
+        returns (uint256 amountIn, uint256 amountOut);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+| tokenIn | `address` | The input token |
+| zeroForOne | `bool` | Whether the swap is from token0 to token1 |
+| exactInput | `bool` | Whether `amount` is the exact input (else the exact output) |
+| amount | `uint256` | The exact input or output amount |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountIn | `uint256` | The input the pool must receive |
+| amountOut | `uint256` | The output the pool will release |
+
+<a id="_grossupforfee-address-uint256"></a>
+
+### _grossUpForFee
+
+Smallest input whose post-fee amount covers `netIn`, using the live factory fee
+
+<i>
+
+The pool deducts `floor(amountIn * fee / 10_000)` before applying its curve, so the post-fee amount is
+`ceil(amountIn * (10_000 - fee) / 10_000)`, which is `>= netIn` exactly when
+`amountIn > (netIn - 1) * 10_000 / (10_000 - fee)`. `netIn` is at least 1 here.
+
+</i>
+
+```solidity
+function _grossUpForFee(address pool, uint256 netIn) private view returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| netIn | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_confirmfullfill-address-address-uint256-uint256"></a>
+
+### _confirmFullFill
+
+Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`, bumping it if short
+
+<i>
+
+The closed form above already satisfies the pool's rounding; the check guards that assumption and the
+bounded bump (1, 2, 4, ... wei) absorbs any off-by-one. Reverts rather than return a partial fill.
+
+</i>
+
+```solidity
+function _confirmFullFill(address pool, address tokenIn, uint256 amountIn, uint256 amountOut)
+        private
+        view
+        returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| tokenIn | `address` |  |
+| amountIn | `uint256` |  |
+| amountOut | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_externalpool-poolid"></a>
+
+### _externalPool
+
+```solidity
+function _externalPool(PoolId poolId) private view returns (address pool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+
+<a id="_tokenin-address-bool"></a>
+
+### _tokenIn
+
+```solidity
+function _tokenIn(address pool, bool zeroForOne) private view returns (address);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| zeroForOne | `bool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `address` |  |
+
+<a id="receive"></a>
+
+### receive
+
+Allows the contract to receive ETH for native currency swaps
+
+<i>
+
+Required for handling native ETH transfers during swap operations
+
+</i>
+
+```solidity
+receive() external payable override;
+```
+
+## Errors
+
+### NativeCurrencyNotSupported
+
+```solidity
+error NativeCurrencyNotSupported();
+```
+
+### ExternalPoolNotFound
+
+```solidity
+error ExternalPoolNotFound();
+```
+
+### ExternalPoolMismatch
+
+```solidity
+error ExternalPoolMismatch();
+```
+
+### UnexpectedSwapOutputDelta
+
+```solidity
+error UnexpectedSwapOutputDelta();
+```
+
+### AmountInZero
+
+```solidity
+error AmountInZero();
+```
+
+### AmountOutZero
+
+```solidity
+error AmountOutZero();
+```
+
+### InsufficientLiquidity
+
+```solidity
+error InsufficientLiquidity();
+```
+
+### FactoryPaused
+
+```solidity
+error FactoryPaused();
+```
+
+### ExactOutputUnfillable
+
+```solidity
+error ExactOutputUnfillable();
+```
+
+### PairAlreadyHasCanonicalPool
+
+```solidity
+error PairAlreadyHasCanonicalPool(PoolId existingPoolId);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| existingPoolId | `PoolId` |  |
+

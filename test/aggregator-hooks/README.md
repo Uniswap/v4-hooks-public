@@ -46,6 +46,12 @@ HOOK_ADDRESS=0x... ROUTER_ADDRESS=0x... TEMPO_TOKEN_0=0x... TEMPO_TOKEN_1=0x... 
 
 The FluidDexLite/FluidDexT1 fuzz tests use pre-deployed infrastructure on forked versions of chains where the respective Fluid Dex infrastructure is already deployed. This is because adding aggregator-hook tests on top of Fluid's infrastructure deployment scripts cause multiple compilation issues, including memory/stack/depth issues, even with --via-ir. Everything else (pools, liquidity positions, tokens, etc) is bespokely created in the test.
 
+### Velodrome V2 / Aerodrome classic pools
+
+The unit and fuzz suites (`test/aggregator-hooks/VelodromeV2/`) run against the real pool math: `precompile/VelodromeV2Pool.bin` is the runtime bytecode of the Aerodrome `Pool` implementation on Base (`0xa4e46b4f701c62e14df11b48dce76a7d793cd6d7`, the EIP-1167 target of every Aerodrome classic pool), etched behind `MockVelodromeV2Factory` (live fee, per-pool fee override, pause flag). `VelodromeV2PoolMath.sol` is an independent port of the pool's `getAmountOut` used as the reference. `MockVelodromeV2Pool` covers the defensive paths (curve-type / token / factory mismatch, under-reporting `getAmountOut`, short delivery).
+
+Regenerate the bytecode with `cast code 0xa4e46b4f701c62e14df11b48dce76a7d793cd6d7 --rpc-url https://mainnet.base.org > test/aggregator-hooks/VelodromeV2/precompile/VelodromeV2Pool.bin`.
+
 ## Testing (Fork Tests)
 
 For tests that fork mainnet, you need an `.env` file containing pool info for each pool you want to test with.
@@ -60,7 +66,7 @@ Fork URLs and blocks are **chain-scoped** by chain id (same `.env` can fork Ethe
 Fork suites read env vars only by chain id—there is no fallback to unsuffixed `FORK_RPC_URL` / `FORK_BLOCK_NUMBER`:
 
 - **Ethereum mainnet (chain id 1):** **Fluid**, **StableSwap**, **StableSwap-NG**, **Uniswap V3** (`UniswapV3AggregatorForkTest`), **Uniswap V2** (`UniswapV2AggregatorForkTest`), and **LitePSM** (`LitePSMAggregatorForkTest`) use `FORK_RPC_URL_1` and optional `FORK_BLOCK_NUMBER_1` (0 = latest). The suite **skips** when `FORK_RPC_URL_1` is unset.
-- **Base (8453):** **Slipstream** (`SlipstreamAggregatorForkTest`) and **PancakeSwap V3** (`PancakeSwapV3AggregatorForkTest`) use `FORK_RPC_URL_8453` and optional `FORK_BLOCK_NUMBER_8453`. They also require `POOL_MANAGER_8453` when running. Fork suites **skip** when `FORK_RPC_URL_8453` is unset or when protocol-specific addresses are missing (`vm.envOr(..., address(0))` guards).
+- **Base (8453):** **Slipstream** (`SlipstreamAggregatorForkTest`), **PancakeSwap V3** (`PancakeSwapV3AggregatorForkTest`) and **Velodrome V2** (`VelodromeV2VolatileAggregatorForkTest`, `VelodromeV2StableAggregatorForkTest`) use `FORK_RPC_URL_8453` and optional `FORK_BLOCK_NUMBER_8453`. They also require `POOL_MANAGER_8453` when running. Fork suites **skip** when `FORK_RPC_URL_8453` is unset or when protocol-specific addresses are missing (`vm.envOr(..., address(0))` guards).
 
 See `.env.example` for keys. Example deployments (verify on-chain before production use):
 
@@ -68,6 +74,8 @@ See `.env.example` for keys. Example deployments (verify on-chain before product
 | ------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Factory       | `UNISWAP_V3_FACTORY` — `0x1F98431c8aD98523631ae4a59f267346ea31F984`                                           | V2 fork tests use `UNISWAP_V2_EXTERNAL_PAIR.factory()` (same chain as the pair); do not set mainnet `0x5c69…` on L2 / non-mainnet forks.                                                              | N/A — singleton; no factory lookup                                                                                                                                                                                | `SLIPSTREAM_FACTORY` — Slipstream **Pool factory** `0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A` (not the pool implementation) | `PANCAKE_V3_FACTORY` — `0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865`                                                                                                    |
 | External pool | `UNISWAP_V3_EXTERNAL_POOL` — e.g. WETH/USDT 0.3% `0x4e68Ccd3E89f51c3074ca5072bbac773960dFa36` (includes USDT) | `UNISWAP_V2_EXTERNAL_PAIR` — required when `FORK_RPC_URL_1` is set; e.g. WETH/USDT `0x0d4a11d5EEaaC28EC3F61d100daF4d40471f1852` (includes USDT). If unset while RPC is set, the fork suite **skips**. | `LITE_PSM_WRAPPER` — LitePSMWrapper address, e.g. USDC/USDS `0xA188EEc8F81263234dA3622A406892F3D630f98c`. `USDS` — USDS token `0xdC035D45d973E3EC169d2276DDab16f1e407384F`. Suite **skips** when either is unset. | `SLIPSTREAM_EXTERNAL_POOL` — any Slipstream pool, e.g. WETH/USDC `0xdbc6998296caA1652A810dc8D3BaF4A8294330f1`                 | `PANCAKE_V3_EXTERNAL_POOL` — any Pancake V3 pool on Base; USDT tests expect **bridged USDT** `0xfDE4C96C8593536E31F229Ea8f37B2adAbC26991` in the pair (see fork test). |
+
+**Velodrome V2 (Base):** `VELODROME_V2_FACTORY` — Aerodrome classic **PoolFactory** `0x420DD381b31aEf6683db6B902084cB0FFECe40Da`; `VELODROME_V2_VOLATILE_POOL` — e.g. vAMM WETH/USDC `0xcDAC0d6c6C59727a65F871236188350531885C43`; `VELODROME_V2_STABLE_POOL` — e.g. sAMM USDC/USDT `0x96508AE8037c6bD16162620187691F1c1e3e07C1` (includes bridged USDT). Each suite skips when its pool is unset.
 
 Uni V3, Slipstream, and Pancake V3 aggregator hooks quote by simulating swaps on the pool (no periphery quoter env vars).
 
@@ -115,6 +123,10 @@ UNISWAP_V2_EXTERNAL_PAIR=
 # Slipstream fork (`test/aggregator-hooks/Slipstream/`)
 SLIPSTREAM_FACTORY=
 SLIPSTREAM_EXTERNAL_POOL=
+# Velodrome V2 fork (`test/aggregator-hooks/VelodromeV2/`)
+VELODROME_V2_FACTORY=
+VELODROME_V2_VOLATILE_POOL=
+VELODROME_V2_STABLE_POOL=
 # LitePSM fork (`test/aggregator-hooks/LitePSM/`)
 LITE_PSM_WRAPPER=
 USDS=
