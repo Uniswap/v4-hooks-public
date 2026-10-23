@@ -149,7 +149,7 @@ Singleton hooks route swaps through **Velodrome V2–lineage** classic pools —
 #### Key Details
 
 - **Live fee**: the swap fee is per pool and mutable by the factory's fee manager (basis points, capped at 3% by the factory), so it is read from `factory.getFee(pool, stable)` on every quote and swap; `PoolKey.fee` is only the dynamic-fee sentinel and is never charged.
-- **Exact input**: priced with the pool's own `getAmountOut(amountIn, tokenIn)` (fee deducted first, then the curve), which matches the pool's `K` check exactly.
+- **Exact input**: priced with the pool's own `getAmountOut(amountIn, tokenIn)` (fee deducted first, then the curve), whose output the pool's `K` check accepts, so quote and swap agree exactly.
 - **Exact output**: volatile inverts `x*y` in closed form; stable inverts `x^3y+y^3x` with a bounded port of the pool's Newton solver (`_get_y`). Both gross up for the fee to the smallest input whose post-fee amount suffices, then confirm against `getAmountOut` (bounded upward correction). Quote and swap share one helper, so neither prices a swap the pool would partially fill or reject: underfilled exact-output and zero-output exact-input revert in both paths.
 - **Pause**: when `factory.isPaused()`, quotes and swaps revert, so routers do not route into paused pools.
 - **Swap**: optimistic transfer like Uniswap V2 (input sent from the PoolManager to the pool, `swap(amount0Out, amount1Out, poolManager, "")` with empty data, so no pool callback). Fee-on-transfer input is priced on the amount that arrives for exact-input and is unsupported for exact-output.

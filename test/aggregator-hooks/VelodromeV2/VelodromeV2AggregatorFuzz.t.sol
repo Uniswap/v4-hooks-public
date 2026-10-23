@@ -34,8 +34,8 @@ abstract contract VelodromeV2AggregatorFuzz is VelodromeV2TestBase {
     }
 
     function _decimals(uint256 sel) internal pure returns (uint8) {
-        uint8[4] memory options = [uint8(6), 8, 18, 18];
-        return options[sel % 4];
+        uint8[6] memory options = [uint8(0), 6, 8, 18, 18, 24];
+        return options[sel % 6];
     }
 
     function _setUpCase(uint256 decSel0, uint256 decSel1, uint256 units0, uint256 units1, uint256 fee, bool zeroForOne)
@@ -43,10 +43,12 @@ abstract contract VelodromeV2AggregatorFuzz is VelodromeV2TestBase {
         returns (Case memory c)
     {
         (MockERC20 t0, MockERC20 t1) = _sortedTokens(_decimals(decSel0), _decimals(decSel1));
-        // Stable pools are only meaningful near the peg; keep the normalized imbalance within 20x. Their invariant
+        // Stable pools are meaningful near the peg; allow up to 1000x normalized imbalance. Their invariant
         // (~x^4 on 1e18-normalized balances) overflows inside the pool itself beyond ~1e10 whole tokens.
-        units0 = bound(units0, 1_000, _stable() ? 1e9 : 1e12);
-        units1 = _stable() ? bound(units1, units0 / 20 + 1, units0 * 20) : bound(units1, 1_000, 1e12);
+        // At least 10k whole tokens a side: with 0-decimal tokens the pool's first mint needs
+        // sqrt(amount0 * amount1) above its 1000-unit minimum liquidity.
+        units0 = bound(units0, 10_000, _stable() ? 1e9 : 1e12);
+        units1 = _stable() ? bound(units1, units0 / 1000 + 10_000, units0 * 1000) : bound(units1, 10_000, 1e12);
         factory.setFee(_stable(), bound(fee, 0, 300));
 
         c.pool = _deployRealPool(address(t0), address(t1), _stable());
@@ -83,7 +85,9 @@ abstract contract VelodromeV2AggregatorFuzz is VelodromeV2TestBase {
             assertEq(paid, amountIn, "paid");
             assertEq(received, q, "received vs quote");
         } catch (bytes memory reason) {
-            // The swap must fail inside the hook for exactly the reason the quote did.
+            // A reverted quote must be one the pool cannot fill either, and the swap must fail inside the hook for
+            // exactly the reason the quote did.
+            assertFalse(_exactInFillable(c, amountIn), "quote reverted on a fillable exact-in");
             _swapRevertsWith(c.key, c.zeroForOne, -int256(amountIn), reason);
         }
     }
@@ -117,9 +121,27 @@ abstract contract VelodromeV2AggregatorFuzz is VelodromeV2TestBase {
             assertEq(received, amountOut, "received");
             assertEq(paid, q, "paid vs quote");
         } catch (bytes memory reason) {
-            // The swap must fail inside the hook for exactly the reason the quote did.
+            assertFalse(_exactOutFillable(c, amountOut), "quote reverted on a fillable exact-out");
             _swapRevertsWith(c.key, c.zeroForOne, int256(amountOut), reason);
         }
+    }
+
+    /// @notice Whether the pool prices `amountIn` to an output the hook can deliver (non-zero, below the reserve)
+    function _exactInFillable(Case memory c, uint256 amountIn) internal view returns (bool) {
+        (, uint256 reserveOut) = _reserves(c);
+        try IVelodromeV2Pool(c.pool).getAmountOut(amountIn, address(c.tIn)) returns (uint256 out) {
+            return out > 0 && out < reserveOut;
+        } catch {
+            return false;
+        }
+    }
+
+    /// @notice Whether any input on a doubling ladder below 2^120 buys `amountOut` from the pool
+    function _exactOutFillable(Case memory c, uint256 amountOut) internal view returns (bool) {
+        for (uint256 amountIn = 1; amountIn < 1 << 120; amountIn <<= 1) {
+            if (_buys(c, amountIn, amountOut)) return true;
+        }
+        return false;
     }
 
     /// @notice Smallest input in [1, upper] that buys `amountOut` from the pool (binary search)

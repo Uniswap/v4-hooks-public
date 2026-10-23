@@ -568,10 +568,10 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
     /// @dev Newton step rounds to zero from below while still short of `xy`: nudge up by one and continue.
     function test_solver_roundsUpFromBelow() public {
         VelodromeV2StableAggregatorHarness h = _harness();
-        uint256 x0 = 118012326071443387;
-        uint256 xy = 6564888113124508909051;
-        uint256 y = h.solveCurve(x0, xy, 1622754760131788746);
-        assertEq(y, 38173789045457870715);
+        uint256 x0 = 119592316029140732;
+        uint256 xy = 122488736627886470657;
+        uint256 y = h.solveCurve(x0, xy, 49951426455631316);
+        assertEq(y, 10079614332556036779);
         assertGe(h.curve(x0, y), xy);
         assertLt(h.curve(x0, y - 1), xy);
     }
@@ -601,6 +601,24 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
         uint256 x = 1_000 ether;
         uint256 y = 1_200 ether;
         assertEq(h.stableNetInput(h.curve(x, y), x, y, 1e18), 1);
+    }
+
+    /// @dev A near-total exact-out on a lopsided pool: an uncapped Newton step from the input reserve overshoots far
+    ///      enough to overflow `_f`, though the pool fills the order.
+    function test_exactOut_nearTotalOnLopsidedPool() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(6, 6);
+        address p = _deployRealPool(address(a), address(b), true);
+        _seed(p, 1_000_000_000 * 1e6, 32_000_000 * 1e6);
+        PoolKey memory key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, a, b, type(uint128).max);
+
+        uint256 amountOut = 990_000_000 * 1e6;
+        uint256 q = hook.quote(false, int256(amountOut), PoolIdLibrary.toId(key));
+        assertGe(IVelodromeV2Pool(p).getAmountOut(q, address(b)), amountOut);
+        (uint256 paid, uint256 received) = _swap(key, false, int256(amountOut));
+        assertEq(received, amountOut);
+        assertEq(paid, q);
     }
 
     function test_exactOut_outputAboveEighteenDecimals() public {

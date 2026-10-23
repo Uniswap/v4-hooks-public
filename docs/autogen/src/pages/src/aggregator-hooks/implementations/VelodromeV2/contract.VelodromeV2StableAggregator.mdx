@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage s
 
 # VelodromeV2StableAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/62fe52ac2dfc73737a491a8968fe2ac95a2f4c65/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/9d87518850e5f632e439070ab1986e8f706e24cc/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -288,7 +288,7 @@ Prices a swap on `pool`; the single source of truth shared by the quote and swap
 
 Enforces the full-fill invariants for both swap types, so a quote never prices a swap the pool would
 partially fill or reject: the factory must not be paused; exact-in must produce a non-zero output below
-the output reserve (priced by the pool's own `getAmountOut`, which mirrors its `K` check); exact-out must be
+the output reserve (priced by the pool's own `getAmountOut`, whose output its `K` check accepts); exact-out must be
 below the output reserve and the returned input must make `getAmountOut(amountIn) >= amountOut`.
 
 </i>
@@ -393,9 +393,12 @@ Newton solve for the smallest `y` with `_f(x0, y) >= xy`, starting from `y`
 
 <i>
 
-Port of Velodrome V2 `Pool._get_y`, with one deviation: the pool's "close enough" test re-normalizes
+Port of Velodrome V2 `Pool._get_y`, with two deviations. The pool's "close enough" test re-normalizes
 already-normalized values through `_k`, which is a no-op only for 18-decimal tokens; here the same test
-uses `_f` directly. Bounded to `MAX_SOLVER_ITERATIONS` and reverts on non-convergence.
+uses `_f` directly. And an upward step is capped at doubling `y`: the curve is convex, so a Newton step
+from far below the root (a large exact-out, where the solve starts at the input reserve) overshoots by
+orders of magnitude and can overflow `_f` on a fill the pool can serve. Bounded to
+`MAX_SOLVER_ITERATIONS` and reverts on non-convergence.
 
 </i>
 

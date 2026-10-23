@@ -194,7 +194,7 @@ contract VelodromeV2VolatileAggregator is BaseAggregatorHook {
     /// @return amountOut The output the pool will release
     /// @dev Enforces the full-fill invariants for both swap types, so a quote never prices a swap the pool would
     ///      partially fill or reject: the factory must not be paused; exact-in must produce a non-zero output below
-    ///      the output reserve (priced by the pool's own `getAmountOut`, which mirrors its `K` check); exact-out must be
+    ///      the output reserve (priced by the pool's own `getAmountOut`, whose output its `K` check accepts); exact-out must be
     ///      below the output reserve and the returned input must make `getAmountOut(amountIn) >= amountOut`.
     function _computeSwap(address pool, address tokenIn, bool zeroForOne, bool exactInput, uint256 amount)
         internal
@@ -244,7 +244,11 @@ contract VelodromeV2VolatileAggregator is BaseAggregatorHook {
     {
         uint256 step = 1;
         for (uint256 i; i < MAX_EXACT_OUT_CORRECTIONS; ++i) {
-            if (IVelodromeV2Pool(pool).getAmountOut(amountIn, tokenIn) >= amountOut) return amountIn;
+            // The pool's own quote reverts at scattered inputs its `K` check would still accept (its stable
+            // solver underflows); treat a revert as short and try the next input.
+            try IVelodromeV2Pool(pool).getAmountOut(amountIn, tokenIn) returns (uint256 out) {
+                if (out >= amountOut) return amountIn;
+            } catch {}
             amountIn += step;
             step <<= 1;
         }

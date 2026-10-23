@@ -200,7 +200,7 @@ contract VelodromeV2StableAggregator is BaseAggregatorHook {
     /// @return amountOut The output the pool will release
     /// @dev Enforces the full-fill invariants for both swap types, so a quote never prices a swap the pool would
     ///      partially fill or reject: the factory must not be paused; exact-in must produce a non-zero output below
-    ///      the output reserve (priced by the pool's own `getAmountOut`, which mirrors its `K` check); exact-out must be
+    ///      the output reserve (priced by the pool's own `getAmountOut`, whose output its `K` check accepts); exact-out must be
     ///      below the output reserve and the returned input must make `getAmountOut(amountIn) >= amountOut`.
     function _computeSwap(address pool, address tokenIn, bool zeroForOne, bool exactInput, uint256 amount)
         internal
@@ -230,7 +230,7 @@ contract VelodromeV2StableAggregator is BaseAggregatorHook {
                 _stableNetInput(_f(xBefore, yBefore), xBefore, (reserveOut - amountOut) * 1e18 / decOut, decIn);
             amountIn = _grossUpForFee(pool, netIn);
             // One normalized (1e18) unit of rounding is worth decIn / 1e18 raw units for tokens above 18 decimals.
-            amountIn = _confirmFullFill(pool, tokenIn, amountIn, amountOut, decIn / 1e18 + 1);
+            amountIn = _confirmFullFill(pool, tokenIn, amountIn, amountOut, decIn > 1e18 ? decIn / 1e18 : 1);
         }
     }
 
@@ -267,9 +267,12 @@ contract VelodromeV2StableAggregator is BaseAggregatorHook {
     }
 
     /// @notice Newton solve for the smallest `y` with `_f(x0, y) >= xy`, starting from `y`
-    /// @dev Port of Velodrome V2 `Pool._get_y`, with one deviation: the pool's "close enough" test re-normalizes
+    /// @dev Port of Velodrome V2 `Pool._get_y`, with two deviations. The pool's "close enough" test re-normalizes
     ///      already-normalized values through `_k`, which is a no-op only for 18-decimal tokens; here the same test
-    ///      uses `_f` directly. Bounded to `MAX_SOLVER_ITERATIONS` and reverts on non-convergence.
+    ///      uses `_f` directly. And an upward step is capped at doubling `y`: the curve is convex, so a Newton step
+    ///      from far below the root (a large exact-out, where the solve starts at the input reserve) overshoots by
+    ///      orders of magnitude and can overflow `_f` on a fill the pool can serve. Bounded to
+    ///      `MAX_SOLVER_ITERATIONS` and reverts on non-convergence.
     function _solveCurve(uint256 x0, uint256 xy, uint256 y) internal pure returns (uint256) {
         for (uint256 i; i < MAX_SOLVER_ITERATIONS; ++i) {
             uint256 k = _f(x0, y);
@@ -279,6 +282,7 @@ contract VelodromeV2StableAggregator is BaseAggregatorHook {
                     if (_f(x0, y + 1) >= xy) return y + 1;
                     dy = 1;
                 }
+                if (dy > y) dy = y;
                 y = y + dy;
             } else {
                 uint256 dy = ((k - xy) * 1e18) / _d(x0, y);
@@ -323,7 +327,11 @@ contract VelodromeV2StableAggregator is BaseAggregatorHook {
         returns (uint256)
     {
         for (uint256 i; i < MAX_EXACT_OUT_CORRECTIONS; ++i) {
-            if (IVelodromeV2Pool(pool).getAmountOut(amountIn, tokenIn) >= amountOut) return amountIn;
+            // The pool's own quote reverts at scattered inputs its `K` check would still accept (its stable
+            // solver underflows); treat a revert as short and try the next input.
+            try IVelodromeV2Pool(pool).getAmountOut(amountIn, tokenIn) returns (uint256 out) {
+                if (out >= amountOut) return amountIn;
+            } catch {}
             amountIn += step;
             step <<= 1;
         }

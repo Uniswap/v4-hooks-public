@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage v
 
 # VelodromeV2VolatileAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/62fe52ac2dfc73737a491a8968fe2ac95a2f4c65/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/9d87518850e5f632e439070ab1986e8f706e24cc/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -278,7 +278,7 @@ Prices a swap on `pool`; the single source of truth shared by the quote and swap
 
 Enforces the full-fill invariants for both swap types, so a quote never prices a swap the pool would
 partially fill or reject: the factory must not be paused; exact-in must produce a non-zero output below
-the output reserve (priced by the pool's own `getAmountOut`, which mirrors its `K` check); exact-out must be
+the output reserve (priced by the pool's own `getAmountOut`, whose output its `K` check accepts); exact-out must be
 below the output reserve and the returned input must make `getAmountOut(amountIn) >= amountOut`.
 
 </i>
