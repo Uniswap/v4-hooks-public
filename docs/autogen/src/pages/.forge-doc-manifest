@@ -40,6 +40,7 @@ src/aggregator-hooks/implementations/UniswapV3/interfaces/interface.IUniswapV3Fa
 src/aggregator-hooks/implementations/UniswapV3/interfaces/interface.IUniswapV3Pool.mdx
 src/aggregator-hooks/implementations/UniswapV3/interfaces/interface.IUniswapV3SwapCallback.mdx
 src/aggregator-hooks/implementations/UniswapX/contract.UniswapXAggregator.mdx
+src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator.mdx
 src/aggregator-hooks/implementations/VelodromeV2/contract.VelodromeV2StableAggregator.mdx
 src/aggregator-hooks/implementations/VelodromeV2/contract.VelodromeV2VolatileAggregator.mdx
 src/aggregator-hooks/implementations/VelodromeV2/interfaces/interface.IVelodromeV2Pool.mdx
