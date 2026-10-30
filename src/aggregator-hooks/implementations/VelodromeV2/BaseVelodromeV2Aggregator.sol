@@ -33,6 +33,9 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @notice Maximum number of upward corrections applied to an exact-output input before giving up
     uint256 internal constant MAX_EXACT_OUT_CORRECTIONS = 8;
 
+    /// @notice Largest input the PoolManager can `take` (it accounts amounts as `int128`)
+    uint256 internal constant MAX_TAKE_AMOUNT = uint256(uint128(type(int128).max));
+
     /// @notice Velodrome V2 PoolFactory used for pool resolution, fees and the pause flag
     address public immutable factory;
 
@@ -219,6 +222,9 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
             (uint256 netIn, uint256 step) = _exactOutputNetInput(pool, zeroForOne, reserveIn, reserveOut, amountOut);
             amountIn = _grossUpForFee(pool, netIn);
             amountIn = _confirmFullFill(pool, tokenIn, amountIn, amountOut, step);
+            // A near-total drain of a lopsided pool can need more input than the PoolManager can `take`; revert here
+            // so the quote fails the same way the swap would.
+            if (amountIn > MAX_TAKE_AMOUNT) revert ExactOutputUnfillable();
         }
     }
 

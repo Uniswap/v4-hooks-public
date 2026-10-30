@@ -503,6 +503,22 @@ contract VelodromeV2VolatileAggregatorUnitTest is VelodromeV2AggregatorUnitTest 
             assertLt(IVelodromeV2Pool(pool).getAmountOut(q - 1, address(token0)), 777_777);
         }
     }
+
+    /// @dev Near-total exact-out on a lopsided pool needs an input above `type(int128).max`, which the PoolManager
+    ///      cannot `take`; the quote must revert with the swap rather than price an input no swap can execute.
+    function test_exactOut_inputAboveInt128_revertsInQuoteAndSwap() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        address lopsided = _deployRealPool(address(a), address(b), false);
+        _seed(lopsided, 1e12 ether, 1 ether);
+        PoolKey memory key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, a, b, type(uint128).max);
+
+        int256 amountOut = int256(1 ether - 1);
+        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
+        hook.quote(true, amountOut, key.toId());
+        _swapRevertsWith(key, true, amountOut, abi.encodeWithSelector(Agg.ExactOutputUnfillable.selector));
+    }
 }
 
 /// @notice Stable (`x^3y+y^3x`) hook on a 6/18-decimal pair, exercising decimal normalization

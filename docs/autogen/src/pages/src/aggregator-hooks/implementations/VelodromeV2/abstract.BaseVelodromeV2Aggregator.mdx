@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/57a01bcad62a575278451838ca7c9b47357ac844/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/400fba5439643c61819b16b72d327c9368d26962/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -42,6 +42,14 @@ Maximum number of upward corrections applied to an exact-output input before giv
 
 ```solidity
 uint256 internal constant MAX_EXACT_OUT_CORRECTIONS = 8;
+```
+
+### MAX_TAKE_AMOUNT
+
+Largest input the PoolManager can `take` (it accounts amounts as `int128`)
+
+```solidity
+uint256 internal constant MAX_TAKE_AMOUNT = uint256(uint128(type(int128).max));
 ```
 
 ### factory
