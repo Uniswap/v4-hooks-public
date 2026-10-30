@@ -8,8 +8,8 @@ import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {IAggregatorHook} from "../../../src/aggregator-hooks/interfaces/IAggregatorHook.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {
-    VelodromeV2VolatileAggregator as Agg
-} from "../../../src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol";
+    BaseVelodromeV2Aggregator as Agg
+} from "../../../src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol";
 import {
     IVelodromeV2Pool
 } from "../../../src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2Pool.sol";
