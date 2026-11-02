@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/400fba5439643c61819b16b72d327c9368d26962/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d9b7dfa604a777796075ea62f6a82f80d5d6a300/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -271,10 +271,13 @@ Prices a swap on `pool`; the single source of truth shared by the quote and swap
 
 <i>
 
-Enforces the full-fill invariants for both swap types, so a quote never prices a swap the pool would
-partially fill or reject: the factory must not be paused; exact-in must produce a non-zero output below
-the output reserve (priced by the pool's own `getAmountOut`, whose output its `K` check accepts); exact-out
-must be below the output reserve and the returned input must make `getAmountOut(amountIn) >= amountOut`.
+Enforces the full-fill invariants for both swap types, so a quote never prices a partial fill: the factory
+must not be paused; exact-in must produce a non-zero output below the output reserve, priced by the pool's
+own `getAmountOut`; exact-out must be below the output reserve and the returned input must make
+`getAmountOut(amountIn) >= amountOut`. Both rely on the pool's `K` check accepting what `getAmountOut`
+prices. That holds except in stable dust pools with extreme imbalance (hundreds of times or more, under one
+token on the smaller side) and a 6- or 8-decimal input, where the pool's solver can overstate the output by
+one 1e18-normalized unit; the swap then reverts with the pool's `K()` instead of filling.
 
 </i>
 

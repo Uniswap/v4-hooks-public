@@ -193,10 +193,13 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @param amount The exact input or output amount
     /// @return amountIn The input the pool must receive
     /// @return amountOut The output the pool will release
-    /// @dev Enforces the full-fill invariants for both swap types, so a quote never prices a swap the pool would
-    ///      partially fill or reject: the factory must not be paused; exact-in must produce a non-zero output below
-    ///      the output reserve (priced by the pool's own `getAmountOut`, whose output its `K` check accepts); exact-out
-    ///      must be below the output reserve and the returned input must make `getAmountOut(amountIn) >= amountOut`.
+    /// @dev Enforces the full-fill invariants for both swap types, so a quote never prices a partial fill: the factory
+    ///      must not be paused; exact-in must produce a non-zero output below the output reserve, priced by the pool's
+    ///      own `getAmountOut`; exact-out must be below the output reserve and the returned input must make
+    ///      `getAmountOut(amountIn) >= amountOut`. Both rely on the pool's `K` check accepting what `getAmountOut`
+    ///      prices. That holds except in stable dust pools with extreme imbalance (hundreds of times or more, under one
+    ///      token on the smaller side) and a 6- or 8-decimal input, where the pool's solver can overstate the output by
+    ///      one 1e18-normalized unit; the swap then reverts with the pool's `K()` instead of filling.
     function _computeSwap(address pool, address tokenIn, bool zeroForOne, bool exactInput, uint256 amount)
         internal
         view
