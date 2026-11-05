@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage v
 
 # VelodromeV2VolatileAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/57a01bcad62a575278451838ca7c9b47357ac844/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/4dbf8ce5a71ba53bb0322649e7f1bec547809586/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
 
 **Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
 
@@ -37,6 +37,14 @@ The only PoolKey tickSpacing accepted by this hook
 
 ```solidity
 int24 public constant TICK_SPACING = 1;
+```
+
+### MAX_EXACT_OUT_CORRECTIONS
+
+Maximum number of upward corrections applied to an exact-output input before giving up
+
+```solidity
+uint256 internal constant MAX_EXACT_OUT_CORRECTIONS = 8;
 ```
 
 ## Functions
@@ -90,33 +98,38 @@ function _tickSpacing() internal pure override returns (int24);
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `int24` |  |
 
-<a id="_exactoutputnetinput-address-bool-uint256-uint256-uint256"></a>
+<a id="_exactoutputinput-address-address-bool-uint256-uint256-uint256"></a>
 
-### _exactOutputNetInput
+### _exactOutputInput
 
-Candidate post-fee input for an exact-output swap on the concrete hook's curve
+Input the pool must receive to release exactly `amountOut` on the concrete hook's curve
 
 <i>
 
-Smallest post-fee input satisfying `x*y`: `ceil(amountOut * reserveIn / (reserveOut - amountOut))`. The
-closed form already satisfies the pool's rounding, so the one-wei correction step only guards that
-assumption.
+Smallest post-fee input satisfying `x*y`, `ceil(amountOut * reserveIn / (reserveOut - amountOut))`, grossed
+up for the fee and confirmed against the pool's own `getAmountOut`. For `x*y` that confirmation is the same
+condition as the pool's `K` check, so the closed form already passes it; the one-wei correction step only
+guards that assumption.
 
 </i>
 
 ```solidity
-function _exactOutputNetInput(address, bool, uint256 reserveIn, uint256 reserveOut, uint256 amountOut)
-        internal
-        pure
-        override
-        returns (uint256 netIn, uint256 step);
+function _exactOutputInput(
+        address pool,
+        address tokenIn,
+        bool,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountOut
+    ) internal view override returns (uint256);
 ```
 
 **Parameters**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| _ | `address` | The external pool |
+| pool | `address` | The external pool |
+| tokenIn | `address` | The input token |
 | _ | `bool` | Whether the swap is from token0 to token1 |
 | reserveIn | `uint256` | The input-side reserve (non-zero) |
 | reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
@@ -126,6 +139,40 @@ function _exactOutputNetInput(address, bool, uint256 reserveIn, uint256 reserveO
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| netIn | `uint256` | The smallest post-fee input the curve needs to release `amountOut` (at least 1) |
-| step | `uint256` | The first upward correction, in raw input units, if the pool's own pricing finds `netIn` short |
+| &lt;none&gt; | `uint256` | The smallest gross input (fee included) the pool fills `amountOut` for |
+
+<a id="_confirmfullfill-address-address-uint256-uint256"></a>
+
+### _confirmFullFill
+
+Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`, bumping it if short
+
+<i>
+
+The bounded, doubling bump (1, 2, 4, ... wei) absorbs any off-by-one. Reverts rather than return a partial
+fill.
+
+</i>
+
+```solidity
+function _confirmFullFill(address pool, address tokenIn, uint256 amountIn, uint256 amountOut)
+        private
+        view
+        returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| tokenIn | `address` |  |
+| amountIn | `uint256` |  |
+| amountOut | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
 

@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d9b7dfa604a777796075ea62f6a82f80d5d6a300/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/4dbf8ce5a71ba53bb0322649e7f1bec547809586/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -34,14 +34,6 @@ Velodrome V2 fees are expressed in basis points
 
 ```solidity
 uint256 internal constant FEE_DENOMINATOR = 10_000;
-```
-
-### MAX_EXACT_OUT_CORRECTIONS
-
-Maximum number of upward corrections applied to an exact-output input before giving up
-
-```solidity
-uint256 internal constant MAX_EXACT_OUT_CORRECTIONS = 8;
 ```
 
 ### MAX_TAKE_AMOUNT
@@ -273,11 +265,11 @@ Prices a swap on `pool`; the single source of truth shared by the quote and swap
 
 Enforces the full-fill invariants for both swap types, so a quote never prices a partial fill: the factory
 must not be paused; exact-in must produce a non-zero output below the output reserve, priced by the pool's
-own `getAmountOut`; exact-out must be below the output reserve and the returned input must make
-`getAmountOut(amountIn) >= amountOut`. Both rely on the pool's `K` check accepting what `getAmountOut`
-prices. That holds except in stable dust pools with extreme imbalance (hundreds of times or more, under one
-token on the smaller side) and a 6- or 8-decimal input, where the pool's solver can overstate the output by
-one 1e18-normalized unit; the swap then reverts with the pool's `K()` instead of filling.
+own `getAmountOut`; exact-out must be below the output reserve and the returned input must fill it (see
+`_exactOutputInput`). Exact-in relies on the pool's `K` check accepting what `getAmountOut` prices. That
+holds except in stable dust pools with extreme imbalance (hundreds of times or more, under one token on the
+smaller side) and a 6- or 8-decimal input, where the pool's solver can overstate the output by one
+1e18-normalized unit; the swap then reverts with the pool's `K()` instead of filling.
 
 </i>
 
@@ -337,26 +329,27 @@ function _tickSpacing() internal pure virtual returns (int24);
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `int24` |  |
 
-<a id="_exactoutputnetinput-address-bool-uint256-uint256-uint256"></a>
+<a id="_exactoutputinput-address-address-bool-uint256-uint256-uint256"></a>
 
-### _exactOutputNetInput
+### _exactOutputInput
 
-Candidate post-fee input for an exact-output swap on the concrete hook's curve
+Input the pool must receive to release exactly `amountOut` on the concrete hook's curve
 
 <i>
 
-The result is only a candidate: `_computeSwap` grosses it up for the fee and confirms it against the pool.
+Must revert `ExactOutputUnfillable` rather than return an input the pool would reject.
 
 </i>
 
 ```solidity
-function _exactOutputNetInput(
+function _exactOutputInput(
         address pool,
+        address tokenIn,
         bool zeroForOne,
         uint256 reserveIn,
         uint256 reserveOut,
         uint256 amountOut
-    ) internal view virtual returns (uint256 netIn, uint256 step);
+    ) internal view virtual returns (uint256 amountIn);
 ```
 
 **Parameters**
@@ -364,6 +357,7 @@ function _exactOutputNetInput(
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | pool | `address` | The external pool |
+| tokenIn | `address` | The input token |
 | zeroForOne | `bool` | Whether the swap is from token0 to token1 |
 | reserveIn | `uint256` | The input-side reserve (non-zero) |
 | reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
@@ -373,14 +367,35 @@ function _exactOutputNetInput(
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| netIn | `uint256` | The smallest post-fee input the curve needs to release `amountOut` (at least 1) |
-| step | `uint256` | The first upward correction, in raw input units, if the pool's own pricing finds `netIn` short |
+| amountIn | `uint256` | The smallest gross input (fee included) the pool fills `amountOut` for |
 
-<a id="_grossupforfee-address-uint256"></a>
+<a id="_swapfee-address"></a>
+
+### _swapFee
+
+The pool's live swap fee in basis points, as its own `swap` and `getAmountOut` read it
+
+```solidity
+function _swapFee(address pool) internal view returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_grossupforfee-uint256-uint256"></a>
 
 ### _grossUpForFee
 
-Smallest input whose post-fee amount covers `netIn`, using the live factory fee
+Smallest input whose post-fee amount covers `netIn`
 
 <i>
 
@@ -391,51 +406,15 @@ The pool deducts `floor(amountIn * fee / 10_000)` before applying its curve, so 
 </i>
 
 ```solidity
-function _grossUpForFee(address pool, uint256 netIn) private view returns (uint256);
+function _grossUpForFee(uint256 netIn, uint256 fee) internal pure returns (uint256);
 ```
 
 **Parameters**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| pool | `address` |  |
 | netIn | `uint256` |  |
-
-**Returns**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| &lt;none&gt; | `uint256` |  |
-
-<a id="_confirmfullfill-address-address-uint256-uint256-uint256"></a>
-
-### _confirmFullFill
-
-Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`, bumping it if short
-
-<i>
-
-The candidate input can land a few units short of the pool's own rounding; the bounded, doubling bump
-(`step`, 2 * `step`, ...) absorbs that. Reverts rather than return a partial fill.
-
-</i>
-
-```solidity
-function _confirmFullFill(address pool, address tokenIn, uint256 amountIn, uint256 amountOut, uint256 step)
-        private
-        view
-        returns (uint256);
-```
-
-**Parameters**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| pool | `address` |  |
-| tokenIn | `address` |  |
-| amountIn | `uint256` |  |
-| amountOut | `uint256` |  |
-| step | `uint256` |  |
+| fee | `uint256` |  |
 
 **Returns**
 

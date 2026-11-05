@@ -250,10 +250,28 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
     // Exact output
     // ---------------------------------------------------------------------------------------------------------------
 
+    /// @notice Whether the pool's own `swap` (its `K` check) accepts `amountIn` of `tokenIn` for `amountOut`
+    function _poolAccepts(address p, address tokenIn, bool zeroForOne, uint256 amountIn, uint256 amountOut)
+        internal
+        returns (bool ok)
+    {
+        uint256 snap = vm.snapshotState();
+        MockERC20(tokenIn).mint(p, amountIn);
+        (ok,) = p.call(
+            abi.encodeCall(
+                IVelodromeV2Pool.swap, (zeroForOne ? 0 : amountOut, zeroForOne ? amountOut : 0, address(0xBEEF), "")
+            )
+        );
+        vm.revertToState(snap);
+    }
+
+    /// @notice Quotes and swaps an exact-out on the fixture pool: the quote must be the smallest input the pool's own
+    ///         `swap` (its `K` check) accepts, and the swap must fill it exactly
     function _checkExactOut(bool zeroForOne, uint256 amountOut) internal returns (uint256 q) {
         q = hook.quote(zeroForOne, int256(amountOut), poolId);
-        VelodromeV2PoolMath.Pool memory ref = _ref(pool);
-        assertGe(VelodromeV2PoolMath.getAmountOut(ref, q, zeroForOne), amountOut, "quoted input underfills");
+        address tokenIn = _tokenIn(zeroForOne);
+        assertTrue(_poolAccepts(pool, tokenIn, zeroForOne, q, amountOut), "quoted input underfills");
+        assertFalse(_poolAccepts(pool, tokenIn, zeroForOne, q - 1, amountOut), "quoted input not minimal");
 
         (uint256 paid, uint256 received) = _swap(poolKey, zeroForOne, int256(amountOut));
         assertEq(received, amountOut, "received");
@@ -344,19 +362,6 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
         key = _poolKey(address(a), address(b));
         poolManager.initialize(key, SQRT_PRICE_1_1);
         _fundAndApprove(alice, a, b, 1_000_000 ether);
-    }
-
-    /// @dev Exact-out must never be quoted (or executed) as a partial fill: when no input within the bounded
-    ///      correction makes the pool's own pricing cover the output, both paths revert.
-    function test_exactOut_underfill_revertsInQuoteAndSwap() public {
-        (MockVelodromeV2Pool mock, PoolKey memory key) = _mockPool();
-        mock.setAmountOutOverride(1 ether - 1);
-        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
-        hook.quote(true, int256(1 ether), key.toId());
-        _swapRevertsWith(key, true, int256(1 ether), abi.encodeWithSelector(Agg.ExactOutputUnfillable.selector));
-
-        mock.setAmountOutOverride(1 ether);
-        hook.quote(true, int256(1 ether), key.toId());
     }
 
     function test_exactOut_shortDelivery_reverts() public {
@@ -510,6 +515,20 @@ contract VelodromeV2VolatileAggregatorUnitTest is VelodromeV2AggregatorUnitTest 
         }
     }
 
+    /// @dev Exact-out must never be quoted (or executed) as a partial fill: when no input within the bounded
+    ///      correction makes the pool's own pricing cover the output, both paths revert. (The stable hook settles
+    ///      exact-out inputs on the pool's `K` condition instead; see its own suite.)
+    function test_exactOut_underfill_revertsInQuoteAndSwap() public {
+        (MockVelodromeV2Pool mock, PoolKey memory key) = _mockPool();
+        mock.setAmountOutOverride(1 ether - 1);
+        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
+        hook.quote(true, int256(1 ether), key.toId());
+        _swapRevertsWith(key, true, int256(1 ether), abi.encodeWithSelector(Agg.ExactOutputUnfillable.selector));
+
+        mock.setAmountOutOverride(1 ether);
+        hook.quote(true, int256(1 ether), key.toId());
+    }
+
     /// @dev Near-total exact-out on a lopsided pool needs an input above `type(int128).max`, which the PoolManager
     ///      cannot `take`; the quote must revert with the swap rather than price an input no swap can execute.
     function test_exactOut_inputAboveInt128_revertsInQuoteAndSwap() public {
@@ -541,8 +560,8 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
         return (1_000_000, 1_200_000);
     }
 
-    /// @dev The curve inversion lands on (or within a few units of) the smallest input the pool accepts.
-    function test_exactOut_solverIsTight() public {
+    /// @dev The quote is exactly the smallest input the pool's `K` check accepts, across sizes and both directions.
+    function test_exactOut_isMinimalForK() public {
         uint256[5] memory divisors = [type(uint256).max, 1e9, 1e6, 1e3, 3];
         for (uint256 i; i < divisors.length; ++i) {
             for (uint256 dir; dir < 2; ++dir) {
@@ -551,8 +570,8 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
                 uint256 amountOut = reserveOut / divisors[i] + 1;
                 uint256 q = hook.quote(zeroForOne, int256(amountOut), poolId);
                 address tokenIn = _tokenIn(zeroForOne);
-                assertGe(IVelodromeV2Pool(pool).getAmountOut(q, tokenIn), amountOut);
-                assertLt(IVelodromeV2Pool(pool).getAmountOut(q - 1, tokenIn), amountOut);
+                assertTrue(_poolAccepts(pool, tokenIn, zeroForOne, q, amountOut));
+                assertFalse(_poolAccepts(pool, tokenIn, zeroForOne, q - 1, amountOut));
             }
         }
     }
@@ -565,11 +584,7 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
         poolManager.initialize(key, SQRT_PRICE_1_1);
         _fundAndApprove(alice, a, b, type(uint128).max);
 
-        uint256 q = hook.quote(true, int256(1_000_000 ether), PoolIdLibrary.toId(key));
-        assertGe(IVelodromeV2Pool(p).getAmountOut(q, address(a)), 1_000_000 ether);
-        (uint256 paid, uint256 received) = _swap(key, true, int256(1_000_000 ether));
-        assertEq(received, 1_000_000 ether);
-        assertEq(paid, q);
+        _checkMinimalExactOut(p, key, true, 1_000_000 ether);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -636,21 +651,6 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
     function test_solver_zeroInvariant_returnsZero() public {
         VelodromeV2StableAggregatorHarness h = _harness();
         assertEq(h.solveCurve(1, 0, 1e8), 0);
-    }
-
-    /// @notice Whether the pool's own `swap` (its `K` check) accepts `amountIn` of `tokenIn` for `amountOut`
-    function _poolAccepts(address p, address tokenIn, bool zeroForOne, uint256 amountIn, uint256 amountOut)
-        internal
-        returns (bool ok)
-    {
-        uint256 snap = vm.snapshotState();
-        MockERC20(tokenIn).mint(p, amountIn);
-        (ok,) = p.call(
-            abi.encodeCall(
-                IVelodromeV2Pool.swap, (zeroForOne ? 0 : amountOut, zeroForOne ? amountOut : 0, address(0xBEEF), "")
-            )
-        );
-        vm.revertToState(snap);
     }
 
     /// @notice Quotes and swaps an exact-out, checking the quote is the smallest input the pool's `K` check accepts
@@ -723,12 +723,60 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
         poolManager.initialize(key, SQRT_PRICE_1_1);
         _fundAndApprove(alice, a, b, type(uint128).max);
 
-        uint256 amountOut = 990_000_000 * 1e6;
-        uint256 q = hook.quote(false, int256(amountOut), PoolIdLibrary.toId(key));
-        assertGe(IVelodromeV2Pool(p).getAmountOut(q, address(b)), amountOut);
-        (uint256 paid, uint256 received) = _swap(key, false, int256(amountOut));
-        assertEq(received, amountOut);
-        assertEq(paid, q);
+        _checkMinimalExactOut(p, key, false, 990_000_000 * 1e6);
+    }
+
+    /// @notice A real stable pool at exact raw reserves. Dust states are not mintable directly (MINIMUM_K), so it mints
+    ///         one whole token a side first (the pool needs LP supply to accrue fees) and then sets the balances.
+    function _dustPool(uint8 decA, uint8 decB, uint256 reserveA, uint256 reserveB)
+        internal
+        returns (address p, PoolKey memory key, bool aIsToken0)
+    {
+        (MockERC20 t0, MockERC20 t1) = _sortedTokens(decA, decB);
+        aIsToken0 = t0.decimals() == decA;
+        p = _deployRealPool(address(t0), address(t1), true);
+        t0.mint(p, 10 ** t0.decimals());
+        t1.mint(p, 10 ** t1.decimals());
+        IVelodromeV2PoolMint(p).mint(address(this));
+        deal(address(t0), p, aIsToken0 ? reserveA : reserveB);
+        deal(address(t1), p, aIsToken0 ? reserveB : reserveA);
+        IVelodromeV2PoolMint(p).sync();
+        key = _poolKey(address(t0), address(t1));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, t0, t1, type(uint128).max);
+    }
+
+    /// @dev OpenZeppelin L-09 (overcharge): one raw unit of a 0-decimal input already satisfies the pool's `K` check for
+    ///      one raw unit of a 24-decimal output, but the pool's `getAmountOut` rounds to zero up to 64 inputs. Settling
+    ///      on `K` quotes 1, not the 128 a `getAmountOut` confirmation would charge.
+    function test_exactOut_dustOvercharge_quotesKMinimum() public {
+        (address p, PoolKey memory key, bool inIsToken0) = _dustPool(0, 24, 300, 2_000_001);
+        uint256 q = _checkMinimalExactOut(p, key, inIsToken0, 1);
+        assertEq(q, 1);
+    }
+
+    /// @dev OpenZeppelin L-09 (rejection): with a 20-decimal input, every input a `getAmountOut` confirmation tried
+    ///      priced to zero output, so a fill the pool's `K` check accepts was rejected. It now quotes and fills.
+    function test_exactOut_highDecimalInput_fillsAtKMinimum() public {
+        (address p, PoolKey memory key, bool inIsToken0) = _dustPool(20, 18, 1e19, 1e13);
+        _checkMinimalExactOut(p, key, inIsToken0, 1);
+    }
+
+    /// @dev No input the PoolManager can `take` fills a near-total drain of a 24-decimal-input pool: both paths revert.
+    function test_exactOut_beyondTakeLimit_revertsInQuoteAndSwap() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(24, 18);
+        address p = _deployRealPool(address(a), address(b), true);
+        _seed(p, 100_000_000 * 10 ** a.decimals(), 100_000_000 * 10 ** b.decimals());
+        PoolKey memory key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, a, b, type(uint128).max);
+
+        bool zeroForOne = a.decimals() == 24;
+        (uint256 r0, uint256 r1,) = IVelodromeV2Pool(p).getReserves();
+        int256 amountOut = int256((zeroForOne ? r1 : r0) - 1);
+        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
+        hook.quote(zeroForOne, amountOut, PoolIdLibrary.toId(key));
+        _swapRevertsWith(key, zeroForOne, amountOut, abi.encodeWithSelector(Agg.ExactOutputUnfillable.selector));
     }
 
     function test_exactOut_outputAboveEighteenDecimals() public {

@@ -9,14 +9,17 @@ import {
 } from "../../../src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2Pool.sol";
 import {VelodromeV2PoolMath} from "./VelodromeV2PoolMath.sol";
 import {VelodromeV2TestBase} from "./VelodromeV2TestBase.sol";
+import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {HookMiner} from "../../../src/utils/HookMiner.sol";
+import {VelodromeV2StableAggregatorHarness} from "./mocks/VelodromeV2StableAggregatorHarness.sol";
 
 /// @notice Fuzzes each hook against the real Aerodrome pool bytecode and the reference port of its math over random
 ///         decimals, reserves, fees, directions and sizes. Properties:
 ///         - quote and swap agree on success: a quote that succeeds is executed exactly (exact-in output, exact-out
 ///           input), and a quote that reverts means the swap reverts too (one shared full-fill helper);
 ///         - exact-in quotes equal the reference `getAmountOut`;
-///         - exact-out quotes buy at least the requested output per the reference math, and are the smallest such
-///           input (volatile: exactly; stable: within the solver's documented bump tolerance).
+///         - exact-out quotes are exactly the smallest input the pool's own `swap` (its `K` check) accepts, and a
+///           reverted exact-out quote means no input up to 2^120 fills.
 abstract contract VelodromeV2AggregatorFuzz is VelodromeV2TestBase {
     using PoolIdLibrary for PoolKey;
 
@@ -29,7 +32,7 @@ abstract contract VelodromeV2AggregatorFuzz is VelodromeV2TestBase {
 
     function _stable() internal pure virtual returns (bool);
 
-    function setUp() public {
+    function setUp() public virtual {
         _setUpInfra(_stable());
     }
 
@@ -109,13 +112,8 @@ abstract contract VelodromeV2AggregatorFuzz is VelodromeV2TestBase {
         try hook.quote(c.zeroForOne, int256(amountOut), id) returns (uint256 q) {
             // Keep inside what alice can pay and the int128 swap delta can carry.
             vm.assume(q < type(uint120).max);
-            VelodromeV2PoolMath.Pool memory ref = _ref(c.pool);
-            assertGe(VelodromeV2PoolMath.getAmountOut(ref, q, c.zeroForOne), amountOut, "quoted input underfills");
-            if (!_stable()) {
-                assertLt(VelodromeV2PoolMath.getAmountOut(ref, q - 1, c.zeroForOne), amountOut, "not minimal");
-            } else {
-                assertLe(q - _minimalInput(c, amountOut, q), _stableTolerance(c), "not tight");
-            }
+            assertTrue(_buys(c, q, amountOut), "quoted input underfills");
+            assertFalse(_buys(c, q - 1, amountOut), "quoted input not minimal");
 
             (uint256 paid, uint256 received) = _swap(c.key, c.zeroForOne, int256(amountOut));
             assertEq(received, amountOut, "received");
@@ -137,40 +135,25 @@ abstract contract VelodromeV2AggregatorFuzz is VelodromeV2TestBase {
     }
 
     /// @notice Whether any input on a doubling ladder below 2^120 buys `amountOut` from the pool
-    function _exactOutFillable(Case memory c, uint256 amountOut) internal view returns (bool) {
+    function _exactOutFillable(Case memory c, uint256 amountOut) internal returns (bool) {
         for (uint256 amountIn = 1; amountIn < 1 << 120; amountIn <<= 1) {
             if (_buys(c, amountIn, amountOut)) return true;
         }
         return false;
     }
 
-    /// @notice Smallest input in [1, upper] that buys `amountOut` from the pool (binary search)
-    /// @dev Uses the pool itself with try/catch: Velodrome's stable `getAmountOut` underflows (panics) for some dust
-    ///      inputs on mixed-decimal pools, which counts as "buys nothing" here.
-    function _minimalInput(Case memory c, uint256 amountOut, uint256 upper) internal view returns (uint256) {
-        uint256 lo = 0;
-        uint256 hi = upper;
-        while (hi - lo > 1) {
-            uint256 mid = lo + (hi - lo) / 2;
-            if (_buys(c, mid, amountOut)) hi = mid;
-            else lo = mid;
-        }
-        return hi;
-    }
-
-    function _buys(Case memory c, uint256 amountIn, uint256 amountOut) internal view returns (bool) {
-        try IVelodromeV2Pool(c.pool).getAmountOut(amountIn, address(c.tIn)) returns (uint256 out) {
-            return out >= amountOut;
-        } catch {
-            return false;
-        }
-    }
-
-    /// @notice The stable hook's correction loop doubles from one normalized unit, so it can overshoot the minimum by
-    ///         at most the last step; allow two normalized units of the input token
-    function _stableTolerance(Case memory c) internal view returns (uint256) {
-        uint256 dec = 10 ** c.tIn.decimals();
-        return 2 * (dec / 1e18 + 1);
+    /// @notice Whether the pool's own `swap` (its `K` check) releases `amountOut` for `amountIn`; state is rolled back
+    function _buys(Case memory c, uint256 amountIn, uint256 amountOut) internal returns (bool ok) {
+        uint256 snap = vm.snapshotState();
+        c.tIn.mint(c.pool, amountIn);
+        (ok,) = c.pool
+            .call(
+                abi.encodeCall(
+                    IVelodromeV2Pool.swap,
+                    (c.zeroForOne ? 0 : amountOut, c.zeroForOne ? amountOut : 0, address(0xBEEF), "")
+                )
+            );
+        vm.revertToState(snap);
     }
 }
 
@@ -183,7 +166,71 @@ contract VelodromeV2VolatileAggregatorFuzz is VelodromeV2AggregatorFuzz {
 
 /// forge-config: default.fuzz.runs = 512
 contract VelodromeV2StableAggregatorFuzz is VelodromeV2AggregatorFuzz {
+    using PoolIdLibrary for PoolKey;
+
+    VelodromeV2StableAggregatorHarness internal harness;
+
     function _stable() internal pure override returns (bool) {
         return true;
+    }
+
+    function setUp() public override {
+        super.setUp();
+        uint160 flags = uint160(
+            Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.BEFORE_INITIALIZE_FLAG
+                | Hooks.BEFORE_ADD_LIQUIDITY_FLAG
+        );
+        bytes memory args = abi.encode(poolManager, address(factory), "harness");
+        (, bytes32 salt) =
+            HookMiner.find(address(this), flags, type(VelodromeV2StableAggregatorHarness).creationCode, args);
+        harness = new VelodromeV2StableAggregatorHarness{salt: salt}(poolManager, address(factory), "harness");
+    }
+
+    /// @dev Differential check of the hook's local copy of `Pool.swap`'s `K` condition against the real pool, probing
+    ///      within 64 units either side of the fill boundary (or, when nothing fills, anywhere up to 2^120).
+    function testFuzz_exactOutFills_matchesPool(
+        uint256 decSel0,
+        uint256 decSel1,
+        uint256 units0,
+        uint256 units1,
+        uint256 fee,
+        bool zeroForOne,
+        uint256 amountOut,
+        uint256 probe
+    ) public {
+        Case memory c = _setUpCase(decSel0, decSel1, units0, units1, fee, zeroForOne);
+        (, uint256 reserveOut) = _reserves(c);
+        amountOut = bound(amountOut, 1, reserveOut - 1);
+        uint256 amountIn = _probeInput(c, amountOut, probe);
+        try this.localFills(c, amountIn, amountOut) returns (bool local) {
+            assertEq(local, _buys(c, amountIn, amountOut), "local K check disagrees with pool");
+        } catch {
+            // The pool's own invariant overflows at these reserves (the fixture allows 1000x imbalance up to 1e9 whole
+            // tokens), so the pool cannot swap either.
+            assertFalse(_buys(c, amountIn, amountOut), "pool fills where the local K check cannot evaluate");
+        }
+    }
+
+    function _probeInput(Case memory c, uint256 amountOut, uint256 probe) internal returns (uint256) {
+        try hook.quote(c.zeroForOne, int256(amountOut), c.key.toId()) returns (uint256 q) {
+            uint256 span = probe % 65;
+            return probe & (1 << 128) == 0 ? q + span : (q > span ? q - span : 1);
+        } catch {
+            return bound(probe >> (probe % 128), 1, 1 << 120);
+        }
+    }
+
+    function localFills(Case memory c, uint256 amountIn, uint256 amountOut) external view returns (bool) {
+        (uint256 dec0, uint256 dec1,,,,,) = IVelodromeV2Pool(c.pool).metadata();
+        (uint256 reserveIn, uint256 reserveOut) = _reserves(c);
+        return harness.exactOutFills(
+            c.zeroForOne ? dec0 : dec1,
+            c.zeroForOne ? dec1 : dec0,
+            reserveIn,
+            reserveOut,
+            factory.getFee(c.pool, true),
+            amountIn,
+            amountOut
+        );
     }
 }

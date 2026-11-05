@@ -30,9 +30,6 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @notice Velodrome V2 fees are expressed in basis points
     uint256 internal constant FEE_DENOMINATOR = 10_000;
 
-    /// @notice Maximum number of upward corrections applied to an exact-output input before giving up
-    uint256 internal constant MAX_EXACT_OUT_CORRECTIONS = 8;
-
     /// @notice Largest input the PoolManager can `take` (it accounts amounts as `int128`)
     uint256 internal constant MAX_TAKE_AMOUNT = uint256(uint128(type(int128).max));
 
@@ -195,11 +192,11 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @return amountOut The output the pool will release
     /// @dev Enforces the full-fill invariants for both swap types, so a quote never prices a partial fill: the factory
     ///      must not be paused; exact-in must produce a non-zero output below the output reserve, priced by the pool's
-    ///      own `getAmountOut`; exact-out must be below the output reserve and the returned input must make
-    ///      `getAmountOut(amountIn) >= amountOut`. Both rely on the pool's `K` check accepting what `getAmountOut`
-    ///      prices. That holds except in stable dust pools with extreme imbalance (hundreds of times or more, under one
-    ///      token on the smaller side) and a 6- or 8-decimal input, where the pool's solver can overstate the output by
-    ///      one 1e18-normalized unit; the swap then reverts with the pool's `K()` instead of filling.
+    ///      own `getAmountOut`; exact-out must be below the output reserve and the returned input must fill it (see
+    ///      `_exactOutputInput`). Exact-in relies on the pool's `K` check accepting what `getAmountOut` prices. That
+    ///      holds except in stable dust pools with extreme imbalance (hundreds of times or more, under one token on the
+    ///      smaller side) and a 6- or 8-decimal input, where the pool's solver can overstate the output by one
+    ///      1e18-normalized unit; the swap then reverts with the pool's `K()` instead of filling.
     function _computeSwap(address pool, address tokenIn, bool zeroForOne, bool exactInput, uint256 amount)
         internal
         view
@@ -222,9 +219,7 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
             if (amountOut == 0) revert AmountOutZero();
             if (amountOut >= reserveOut) revert InsufficientLiquidity();
 
-            (uint256 netIn, uint256 step) = _exactOutputNetInput(pool, zeroForOne, reserveIn, reserveOut, amountOut);
-            amountIn = _grossUpForFee(pool, netIn);
-            amountIn = _confirmFullFill(pool, tokenIn, amountIn, amountOut, step);
+            amountIn = _exactOutputInput(pool, tokenIn, zeroForOne, reserveIn, reserveOut, amountOut);
             // A near-total drain of a lopsided pool can need more input than the PoolManager can `take`; revert here
             // so the quote fails the same way the swap would.
             if (amountIn > MAX_TAKE_AMOUNT) revert ExactOutputUnfillable();
@@ -237,50 +232,35 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @notice The only PoolKey tickSpacing accepted by the concrete hook
     function _tickSpacing() internal pure virtual returns (int24);
 
-    /// @notice Candidate post-fee input for an exact-output swap on the concrete hook's curve
+    /// @notice Input the pool must receive to release exactly `amountOut` on the concrete hook's curve
     /// @param pool The external pool
+    /// @param tokenIn The input token
     /// @param zeroForOne Whether the swap is from token0 to token1
     /// @param reserveIn The input-side reserve (non-zero)
     /// @param reserveOut The output-side reserve (greater than `amountOut`)
     /// @param amountOut The exact output (non-zero)
-    /// @return netIn The smallest post-fee input the curve needs to release `amountOut` (at least 1)
-    /// @return step The first upward correction, in raw input units, if the pool's own pricing finds `netIn` short
-    /// @dev The result is only a candidate: `_computeSwap` grosses it up for the fee and confirms it against the pool.
-    function _exactOutputNetInput(
+    /// @return amountIn The smallest gross input (fee included) the pool fills `amountOut` for
+    /// @dev Must revert `ExactOutputUnfillable` rather than return an input the pool would reject.
+    function _exactOutputInput(
         address pool,
+        address tokenIn,
         bool zeroForOne,
         uint256 reserveIn,
         uint256 reserveOut,
         uint256 amountOut
-    ) internal view virtual returns (uint256 netIn, uint256 step);
+    ) internal view virtual returns (uint256 amountIn);
 
-    /// @notice Smallest input whose post-fee amount covers `netIn`, using the live factory fee
+    /// @notice The pool's live swap fee in basis points, as its own `swap` and `getAmountOut` read it
+    function _swapFee(address pool) internal view returns (uint256) {
+        return IVelodromeV2PoolFactory(factory).getFee(pool, _stable());
+    }
+
+    /// @notice Smallest input whose post-fee amount covers `netIn`
     /// @dev The pool deducts `floor(amountIn * fee / 10_000)` before applying its curve, so the post-fee amount is
     ///      `ceil(amountIn * (10_000 - fee) / 10_000)`, which is `>= netIn` exactly when
     ///      `amountIn > (netIn - 1) * 10_000 / (10_000 - fee)`. `netIn` is at least 1 here.
-    function _grossUpForFee(address pool, uint256 netIn) private view returns (uint256) {
-        uint256 fee = IVelodromeV2PoolFactory(factory).getFee(pool, _stable());
+    function _grossUpForFee(uint256 netIn, uint256 fee) internal pure returns (uint256) {
         return Math.mulDiv(netIn - 1, FEE_DENOMINATOR, FEE_DENOMINATOR - fee) + 1;
-    }
-
-    /// @notice Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`, bumping it if short
-    /// @dev The candidate input can land a few units short of the pool's own rounding; the bounded, doubling bump
-    ///      (`step`, 2 * `step`, ...) absorbs that. Reverts rather than return a partial fill.
-    function _confirmFullFill(address pool, address tokenIn, uint256 amountIn, uint256 amountOut, uint256 step)
-        private
-        view
-        returns (uint256)
-    {
-        for (uint256 i; i < MAX_EXACT_OUT_CORRECTIONS; ++i) {
-            // A stable pool's own quote reverts at scattered inputs its `K` check would still accept (its solver
-            // underflows); treat a revert as short and try the next input.
-            try IVelodromeV2Pool(pool).getAmountOut(amountIn, tokenIn) returns (uint256 out) {
-                if (out >= amountOut) return amountIn;
-            } catch {}
-            amountIn += step;
-            step <<= 1;
-        }
-        revert ExactOutputUnfillable();
     }
 
     function _externalPool(PoolId poolId) private view returns (address pool) {
