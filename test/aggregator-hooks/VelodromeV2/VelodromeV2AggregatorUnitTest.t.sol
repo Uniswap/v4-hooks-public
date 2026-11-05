@@ -24,12 +24,18 @@ import {HookMiner} from "../../../src/utils/HookMiner.sol";
 import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import {SafePoolSwapTest} from "../shared/SafePoolSwapTest.sol";
 import {VelodromeV2PoolMath} from "./VelodromeV2PoolMath.sol";
-import {VelodromeV2TestBase} from "./VelodromeV2TestBase.sol";
+import {VelodromeV2TestBase, IVelodromeV2PoolMint} from "./VelodromeV2TestBase.sol";
+
+/// @notice LP-token side of a Velodrome V2 pool, to reach near-empty states through burns
+interface IVelodromeV2PoolLp {
+    function burn(address to) external returns (uint256 amount0, uint256 amount1);
+    function transfer(address to, uint256 amount) external returns (bool);
+    function totalSupply() external view returns (uint256);
+}
 
 /// @notice Behaviour shared by both Velodrome V2 hooks, run once per curve by the concrete suites below. Pricing is
 ///         checked against the real Aerodrome pool bytecode and an independent port of its math; defensive paths use
-///         `MockVelodromeV2Pool`. Errors are referenced through the volatile hook: both hooks declare identical errors,
-///         so the selectors match.
+///         `MockVelodromeV2Pool`. Errors are referenced through the shared base, which declares them for both hooks.
 abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
     using PoolIdLibrary for PoolKey;
 
@@ -603,11 +609,99 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
         assertLt(h.curve(x0, y - 1), xy);
     }
 
-    /// @dev The iteration is bounded; a start that cannot converge in time reverts instead of returning a guess.
-    function test_solver_reverts_noConvergence() public {
+    /// @dev Newton's rounded steps cycle around the root (…384 → 385 → 386 → 387 → 384) without either exit firing;
+    ///      after the iteration cap the bisection fallback returns the minimal root.
+    function test_solver_cycle_fallsBackToBisection() public {
         VelodromeV2StableAggregatorHarness h = _harness();
-        vm.expectRevert(VelodromeV2StableAggregator.SolverDidNotConverge.selector);
-        h.solveCurve(105000029298148089, 241376271106253665, 664825283518602957);
+        uint256 x0 = 105000029298148089;
+        uint256 xy = 241376271106253665;
+        uint256 y = h.solveCurve(x0, xy, 664825283518602957);
+        assertEq(y, 1316995980812052387);
+        assertGe(h.curve(x0, y), xy);
+        assertLt(h.curve(x0, y - 1), xy);
+    }
+
+    /// @dev Dust balances round the derivative to zero at the start; the fallback brackets the root by doubling and
+    ///      then bisects, instead of dividing by zero.
+    function test_solver_zeroDerivative_fallsBackToBisection() public {
+        VelodromeV2StableAggregatorHarness h = _harness();
+        uint256 x0 = 1e8;
+        uint256 xy = h.curve(1e8, 1e18);
+        uint256 y = h.solveCurve(x0, xy, 1e8);
+        assertGe(h.curve(x0, y), xy);
+        assertLt(h.curve(x0, y - 1), xy);
+    }
+
+    /// @dev A zero invariant (a pool burned down to dust) is met by any balance: the minimal root is 0.
+    function test_solver_zeroInvariant_returnsZero() public {
+        VelodromeV2StableAggregatorHarness h = _harness();
+        assertEq(h.solveCurve(1, 0, 1e8), 0);
+    }
+
+    /// @notice Whether the pool's own `swap` (its `K` check) accepts `amountIn` of `tokenIn` for `amountOut`
+    function _poolAccepts(address p, address tokenIn, bool zeroForOne, uint256 amountIn, uint256 amountOut)
+        internal
+        returns (bool ok)
+    {
+        uint256 snap = vm.snapshotState();
+        MockERC20(tokenIn).mint(p, amountIn);
+        (ok,) = p.call(
+            abi.encodeCall(
+                IVelodromeV2Pool.swap, (zeroForOne ? 0 : amountOut, zeroForOne ? amountOut : 0, address(0xBEEF), "")
+            )
+        );
+        vm.revertToState(snap);
+    }
+
+    /// @notice Quotes and swaps an exact-out, checking the quote is the smallest input the pool's `K` check accepts
+    function _checkMinimalExactOut(address p, PoolKey memory key, bool zeroForOne, uint256 amountOut)
+        internal
+        returns (uint256 q)
+    {
+        q = hook.quote(zeroForOne, int256(amountOut), PoolIdLibrary.toId(key));
+        address tokenIn = Currency.unwrap(zeroForOne ? key.currency0 : key.currency1);
+        assertTrue(_poolAccepts(p, tokenIn, zeroForOne, q, amountOut), "pool rejects the quoted input");
+        assertFalse(_poolAccepts(p, tokenIn, zeroForOne, q - 1, amountOut), "quoted input not minimal");
+        (uint256 paid, uint256 received) = _swap(key, zeroForOne, int256(amountOut));
+        assertEq(received, amountOut, "received");
+        assertEq(paid, q, "paid vs quote");
+    }
+
+    /// @dev OpenZeppelin L-07: on a sub-token pool the exact-out inversion cycles; it now quotes and fills at the
+    ///      smallest input the pool accepts.
+    function test_exactOut_newtonCycle_fillsAtMinimalInput() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        address p = _deployRealPool(address(a), address(b), true);
+        _seed(p, 664825283518602957, 514069860101472212);
+        PoolKey memory key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, a, b, type(uint128).max);
+
+        uint256 q = _checkMinimalExactOut(p, key, true, 409069830803324123);
+        assertEq(q, 652496945766332596);
+    }
+
+    /// @dev OpenZeppelin L-10: reserves of (1e8, 1e18), reachable only by burning a heavily imbalanced pool down to dust,
+    ///      round the inversion's derivative to zero; the exact-out now quotes and fills instead of dividing by zero.
+    function test_exactOut_zeroDerivative_fillsAtMinimalInput() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        address p = _deployRealPool(address(a), address(b), true);
+        // Balanced first mint above MINIMUM_K, donate the output side, then burn all but 1e8 LP.
+        a.mint(p, 1e16);
+        b.mint(p, 1e16);
+        IVelodromeV2PoolMint(p).mint(address(this));
+        b.mint(p, 1e26 - 1e16);
+        IVelodromeV2PoolMint(p).sync();
+        IVelodromeV2PoolLp(p).transfer(p, IVelodromeV2PoolLp(p).totalSupply() - 1e8);
+        IVelodromeV2PoolLp(p).burn(address(this));
+        (uint256 r0, uint256 r1,) = IVelodromeV2Pool(p).getReserves();
+        assertEq(r0, 1e8);
+        assertEq(r1, 1e18);
+
+        PoolKey memory key = _poolKey(address(a), address(b));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, a, b, type(uint128).max);
+        _checkMinimalExactOut(p, key, true, 999999999900000000);
     }
 
     /// @dev An output too small to move the normalized output balance (tokens above 18 decimals) needs no input

@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage s
 
 # VelodromeV2StableAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/57a01bcad62a575278451838ca7c9b47357ac844/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/21904c4ef9d10ecf18186fc9edb7317bbd8ae575/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
 
 **Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
 
@@ -45,6 +45,14 @@ Newton iteration cap for the curve inversion (same bound as the pool's own `_get
 
 ```solidity
 uint256 internal constant MAX_SOLVER_ITERATIONS = 255;
+```
+
+### MAX_SOLVER_BALANCE
+
+Largest balance the bisection fallback searches up to; keeps `_f` (which squares its inputs) in range
+
+```solidity
+uint256 internal constant MAX_SOLVER_BALANCE = 1 << 120;
 ```
 
 ## Functions
@@ -190,7 +198,10 @@ already-normalized values through `_k`, which is a no-op only for 18-decimal tok
 uses `_f` directly. And an upward step is capped at doubling `y`: the curve is convex, so a Newton step
 from far below the root (a large exact-out, where the solve starts at the input reserve) overshoots by
 orders of magnitude and can overflow `_f` on a fill the pool can serve. Bounded to
-`MAX_SOLVER_ITERATIONS` and reverts on non-convergence.
+`MAX_SOLVER_ITERATIONS`.
+Newton can fail on `_f`'s integer staircase once the output side is nearly drained: the rounded steps cycle
+around the root, or the rounded derivative `_d` is zero. It then falls back to `_bisectCurve` between the
+closest points it saw on either side of the root. Wherever Newton converges, the result is unchanged.
 
 </i>
 
@@ -205,6 +216,40 @@ function _solveCurve(uint256 x0, uint256 xy, uint256 y) internal pure returns (u
 | x0 | `uint256` |  |
 | xy | `uint256` |  |
 | y | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_bisectcurve-uint256-uint256-uint256-uint256"></a>
+
+### _bisectCurve
+
+Smallest `y` with `_f(x0, y) >= xy`, by bisection between `below` (where `_f &lt; xy`, or 0) and `above`
+(where `_f >= xy`, or 0 when no such point is known yet)
+
+<i>
+
+`_f` is non-decreasing in `y` (each rounded factor is), so the bisection finds the minimal root exactly.
+Without a known upper point, doubles from `below` until it finds one, reverting with
+`SolverDidNotConverge` past `MAX_SOLVER_BALANCE`.
+
+</i>
+
+```solidity
+function _bisectCurve(uint256 x0, uint256 xy, uint256 below, uint256 above) internal pure returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| x0 | `uint256` |  |
+| xy | `uint256` |  |
+| below | `uint256` |  |
+| above | `uint256` |  |
 
 **Returns**
 

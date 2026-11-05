@@ -22,6 +22,9 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
     /// @notice Newton iteration cap for the curve inversion (same bound as the pool's own `_get_y`)
     uint256 internal constant MAX_SOLVER_ITERATIONS = 255;
 
+    /// @notice Largest balance the bisection fallback searches up to; keeps `_f` (which squares its inputs) in range
+    uint256 internal constant MAX_SOLVER_BALANCE = 1 << 120;
+
     error SolverDidNotConverge();
 
     /// @param manager PoolManager
@@ -86,12 +89,22 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
     ///      uses `_f` directly. And an upward step is capped at doubling `y`: the curve is convex, so a Newton step
     ///      from far below the root (a large exact-out, where the solve starts at the input reserve) overshoots by
     ///      orders of magnitude and can overflow `_f` on a fill the pool can serve. Bounded to
-    ///      `MAX_SOLVER_ITERATIONS` and reverts on non-convergence.
+    ///      `MAX_SOLVER_ITERATIONS`.
+    ///      Newton can fail on `_f`'s integer staircase once the output side is nearly drained: the rounded steps cycle
+    ///      around the root, or the rounded derivative `_d` is zero. It then falls back to `_bisectCurve` between the
+    ///      closest points it saw on either side of the root. Wherever Newton converges, the result is unchanged.
     function _solveCurve(uint256 x0, uint256 xy, uint256 y) internal pure returns (uint256) {
+        // Largest `y` seen with `_f < xy` and smallest seen with `_f >= xy`; zero means none seen yet.
+        uint256 below;
+        uint256 above;
         for (uint256 i; i < MAX_SOLVER_ITERATIONS; ++i) {
             uint256 k = _f(x0, y);
+            uint256 d;
             if (k < xy) {
-                uint256 dy = ((xy - k) * 1e18) / _d(x0, y);
+                if (y > below) below = y;
+                d = _d(x0, y);
+                if (d == 0) break;
+                uint256 dy = ((xy - k) * 1e18) / d;
                 if (dy == 0) {
                     if (_f(x0, y + 1) >= xy) return y + 1;
                     dy = 1;
@@ -99,7 +112,10 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
                 if (dy > y) dy = y;
                 y = y + dy;
             } else {
-                uint256 dy = ((k - xy) * 1e18) / _d(x0, y);
+                if (above == 0 || y < above) above = y;
+                d = _d(x0, y);
+                if (d == 0) break;
+                uint256 dy = ((k - xy) * 1e18) / d;
                 if (dy == 0) {
                     if (k == xy || _f(x0, y - 1) < xy) return y;
                     dy = 1;
@@ -107,7 +123,31 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
                 y = y - dy;
             }
         }
-        revert SolverDidNotConverge();
+        return _bisectCurve(x0, xy, below, above);
+    }
+
+    /// @notice Smallest `y` with `_f(x0, y) >= xy`, by bisection between `below` (where `_f < xy`, or 0) and `above`
+    ///         (where `_f >= xy`, or 0 when no such point is known yet)
+    /// @dev `_f` is non-decreasing in `y` (each rounded factor is), so the bisection finds the minimal root exactly.
+    ///      Without a known upper point, doubles from `below` until it finds one, reverting with
+    ///      `SolverDidNotConverge` past `MAX_SOLVER_BALANCE`.
+    function _bisectCurve(uint256 x0, uint256 xy, uint256 below, uint256 above) internal pure returns (uint256) {
+        // `_f(x0, 0) == 0`, so with a zero invariant the minimal root is 0.
+        if (xy == 0) return 0;
+        if (above == 0) {
+            above = below == 0 ? 1 : below;
+            while (_f(x0, above) < xy) {
+                if (above >= MAX_SOLVER_BALANCE) revert SolverDidNotConverge();
+                below = above;
+                above <<= 1;
+            }
+        }
+        while (above - below > 1) {
+            uint256 mid = below + (above - below) / 2;
+            if (_f(x0, mid) >= xy) above = mid;
+            else below = mid;
+        }
+        return above;
     }
 
     /// @notice Velodrome V2 `Pool._f`: the stable invariant `x0 * y * (x0^2 + y^2)` on 1e18-normalized balances, each
