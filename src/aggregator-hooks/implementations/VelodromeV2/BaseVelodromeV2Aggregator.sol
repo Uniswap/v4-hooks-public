@@ -19,7 +19,7 @@ import {IVelodromeV2PoolFactory} from "./interfaces/IVelodromeV2PoolFactory.sol"
 ///         resolved via `factory.getPool(tokenA, tokenB, stable)`
 /// @dev Volatile and stable pools share the pool contract, factory and ABI; they differ only in the curve, which
 ///      matters here only for exact-output pricing. Each concrete hook serves one curve type and supplies
-///      `_stable`, `_tickSpacing` and `_exactOutputNetInput`.
+///      `_stable`, `_tickSpacing` and `_exactOutputInput`.
 ///      PoolKey encoding: `fee` must be `LPFeeLibrary.DYNAMIC_FEE_FLAG` (the external fee is per-pool and mutable;
 ///      the V4 LP fee is never charged because this hook fills the whole swap) and `tickSpacing` must be
 ///      `_tickSpacing()`. Routing is keyed by currency pair only.
@@ -125,6 +125,9 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
         ) {
             revert ExternalPoolMismatch();
         }
+        // A pool that was never minted can hold synced reserves but no LP supply, and its `swap` then panics on any
+        // non-zero fee. Supply cannot return to zero after the first `mint`, so checking once here is enough.
+        if (externalPool.totalSupply() == 0) revert InsufficientLiquidity();
 
         PoolKey storage existing = _canonicalPoolKeyByAddress[pool];
         if (address(existing.hooks) != address(0)) {

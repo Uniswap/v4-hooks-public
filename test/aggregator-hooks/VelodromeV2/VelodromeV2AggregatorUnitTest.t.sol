@@ -164,6 +164,39 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
         );
     }
 
+    /// @dev A never-minted pool can hold synced reserves with no LP supply, and its `swap` then panics dividing the
+    ///      fee by `totalSupply`. Registration refuses it until the first `mint`, after which supply cannot return
+    ///      to zero (`MINIMUM_LIQUIDITY` is locked at `address(1)`).
+    function test_init_reverts_noLpSupply() public {
+        (MockERC20 t0, MockERC20 t1) = _sortedTokens(18, 18);
+        address p = _deployRealPool(address(t0), address(t1), _stable());
+        t0.mint(p, 1_000 ether);
+        t1.mint(p, 1_000 ether);
+        IVelodromeV2PoolMint(p).sync();
+        PoolKey memory key = _poolKey(address(t0), address(t1));
+        _initializeRevertsWith(key, abi.encodeWithSelector(Agg.InsufficientLiquidity.selector));
+
+        t0.mint(p, 1_000 ether);
+        t1.mint(p, 1_000 ether);
+        IVelodromeV2PoolMint(p).mint(address(this));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, t0, t1, 1_000_000 ether);
+        uint256 q = hook.quote(true, -int256(1 ether), key.toId());
+        (uint256 paid, uint256 received) = _swap(key, true, -int256(1 ether));
+        assertEq(paid, 1 ether);
+        assertEq(received, q);
+    }
+
+    function test_init_reverts_noLpSupply_mock() public {
+        (MockERC20 a, MockERC20 b) = _sortedTokens(18, 18);
+        MockVelodromeV2Pool mock = new MockVelodromeV2Pool(address(a), address(b), _stable(), address(factory));
+        factory.setPool(address(a), address(b), _stable(), address(mock));
+        mock.setTotalSupply(0);
+        _initializeRevertsWith(
+            _poolKey(address(a), address(b)), abi.encodeWithSelector(Agg.InsufficientLiquidity.selector)
+        );
+    }
+
     /// @dev PoolKey fee and tickSpacing are fixed, so two V4 pools can only share an external pool if the pool's
     ///      reported tokens change between registrations; the guard must still refuse the second registration.
     function test_init_reverts_duplicateExternalPool() public {

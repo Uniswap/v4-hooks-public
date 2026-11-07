@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/4dbf8ce5a71ba53bb0322649e7f1bec547809586/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/417b033e181a5f3f55a587909ffbdbac045679fd/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -18,7 +18,7 @@ resolved via `factory.getPool(tokenA, tokenB, stable)`
 
 Volatile and stable pools share the pool contract, factory and ABI; they differ only in the curve, which
 matters here only for exact-output pricing. Each concrete hook serves one curve type and supplies
-`_stable`, `_tickSpacing` and `_exactOutputNetInput`.
+`_stable`, `_tickSpacing` and `_exactOutputInput`.
 PoolKey encoding: `fee` must be `LPFeeLibrary.DYNAMIC_FEE_FLAG` (the external fee is per-pool and mutable;
 the V4 LP fee is never charged because this hook fills the whole swap) and `tickSpacing` must be
 `_tickSpacing()`. Routing is keyed by currency pair only.

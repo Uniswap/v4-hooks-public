@@ -7,13 +7,15 @@ import {
 } from "../../../../src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2PoolFactory.sol";
 
 /// @notice Misbehaving Velodrome V2 pool used to exercise the hook's defensive checks: settable identity
-///         (`stable`, tokens, factory), a `getAmountOut` that can be pinned to any value, and a `swap` that can
-///         short-deliver. Otherwise prices with the volatile `x*y` curve; performs no invariant check.
+///         (`stable`, tokens, factory), a settable LP supply (non-zero by default, so registration passes), a
+///         `getAmountOut` that can be pinned to any value, and a `swap` that can short-deliver. Otherwise prices with the volatile `x*y` curve; performs no invariant check.
 contract MockVelodromeV2Pool {
     bool public stable;
     address public token0;
     address public token1;
     address public factory;
+
+    uint256 public totalSupply = 1;
 
     uint256 public reserve0;
     uint256 public reserve1;
@@ -30,6 +32,10 @@ contract MockVelodromeV2Pool {
 
     function setIdentity(address token0_, address token1_, bool stable_, address factory_) external {
         (token0, token1, stable, factory) = (token0_, token1_, stable_, factory_);
+    }
+
+    function setTotalSupply(uint256 totalSupply_) external {
+        totalSupply = totalSupply_;
     }
 
     function setAmountOutOverride(uint256 amountOut) external {

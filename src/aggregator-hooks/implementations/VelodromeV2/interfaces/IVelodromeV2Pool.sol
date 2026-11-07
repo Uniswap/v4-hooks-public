@@ -13,6 +13,10 @@ interface IVelodromeV2Pool {
     /// @notice The PoolFactory that created this pool (supplies `getFee` and `isPaused`)
     function factory() external view returns (address);
 
+    /// @notice LP token supply. Zero only before the first `mint`, which permanently locks `MINIMUM_LIQUIDITY` at
+    ///         `address(1)`; `swap` divides each non-zero fee by it, so it panics on a pool that was never minted.
+    function totalSupply() external view returns (uint256);
+
     /// @notice Reserves exclude accrued swap fees, which the pool moves out to its PoolFees contract
     function getReserves() external view returns (uint256 reserve0, uint256 reserve1, uint256 blockTimestampLast);
 

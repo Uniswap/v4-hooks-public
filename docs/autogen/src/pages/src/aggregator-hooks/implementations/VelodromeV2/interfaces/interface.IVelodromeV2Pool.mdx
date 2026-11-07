@@ -5,7 +5,7 @@ description: "Minimal subset of the Velodrome V2 / Aerodrome `Pool` surface (vol
 
 # IVelodromeV2Pool
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/62fe52ac2dfc73737a491a8968fe2ac95a2f4c65/src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2Pool.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/417b033e181a5f3f55a587909ffbdbac045679fd/src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2Pool.sol)
 
 Minimal subset of the Velodrome V2 / Aerodrome `Pool` surface (volatile `x*y` and stable `x^3y+y^3x`)
 
@@ -70,6 +70,23 @@ function factory() external view returns (address);
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `address` |  |
+
+<a id="totalsupply"></a>
+
+### totalSupply
+
+LP token supply. Zero only before the first `mint`, which permanently locks `MINIMUM_LIQUIDITY` at
+`address(1)`; `swap` divides each non-zero fee by it, so it panics on a pool that was never minted.
+
+```solidity
+function totalSupply() external view returns (uint256);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
 
 <a id="getreserves"></a>
 
