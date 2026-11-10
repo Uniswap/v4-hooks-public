@@ -15,6 +15,7 @@ import {
 } from "../../../src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2Pool.sol";
 import {MockVelodromeV2Pool} from "./mocks/MockVelodromeV2Pool.sol";
 import {MockFeeOnTransferERC20} from "./mocks/MockFeeOnTransferERC20.sol";
+import {MockCallbackERC20} from "./mocks/MockCallbackERC20.sol";
 import {VelodromeV2StableAggregatorHarness} from "./mocks/VelodromeV2StableAggregatorHarness.sol";
 import {
     VelodromeV2StableAggregator
@@ -480,6 +481,90 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
         vm.prank(alice);
         vm.expectRevert();
         swapRouter.swap(key, params, settings, "");
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Token code touching the PoolManager mid-swap
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// @notice External pool of the last `_callbackPool()`
+    address internal callbackPool;
+
+    /// @notice Real pool pairing a `MockCallbackERC20` with a plain token; `callbackIsInputZeroForOne` is the swap
+    ///         direction that sells the callback token
+    function _callbackPool()
+        internal
+        returns (PoolKey memory key, MockCallbackERC20 cb, MockERC20 plain, bool callbackIsInputZeroForOne)
+    {
+        cb = new MockCallbackERC20("Callback", "CB", 18);
+        plain = new MockERC20("Plain", "PLN", 18);
+        callbackPool = _deployRealPool(address(cb), address(plain), _stable());
+        _seed(callbackPool, 1_000_000 ether, 1_000_000 ether);
+        (MockERC20 t0, MockERC20 t1) = address(cb) < address(plain) ? (MockERC20(cb), plain) : (plain, MockERC20(cb));
+        key = _poolKey(address(t0), address(t1));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, t0, t1, type(uint128).max);
+        callbackIsInputZeroForOne = address(t0) == address(cb);
+    }
+
+    /// @dev The input token's transfer (the hook's `take`) moves the PoolManager's balance of the output token. The
+    ///      hook syncs the output only after `take`, so `settle()` and the hook's own snapshot share one baseline and
+    ///      the swap fills at the quote. Syncing before `take` left a 100-token hook credit and reverted the unlock.
+    function test_inputTokenCallback_movesOutputBalance_exactIn() public {
+        (PoolKey memory key, MockCallbackERC20 cb, MockERC20 plain, bool zeroForOne) = _callbackPool();
+        cb.setDonation(address(poolManager), address(poolManager), address(plain), 100 ether);
+        uint256 amountIn = 1_000 ether;
+        uint256 quoted = hook.quote(zeroForOne, -int256(amountIn), key.toId());
+
+        (uint256 paid, uint256 received) = _swap(key, zeroForOne, -int256(amountIn));
+        assertEq(paid, amountIn);
+        assertEq(received, quoted);
+    }
+
+    function test_inputTokenCallback_movesOutputBalance_exactOut() public {
+        (PoolKey memory key, MockCallbackERC20 cb, MockERC20 plain, bool zeroForOne) = _callbackPool();
+        cb.setDonation(address(poolManager), address(poolManager), address(plain), 100 ether);
+        uint256 amountOut = 1_000 ether;
+        uint256 quoted = hook.quote(zeroForOne, int256(amountOut), key.toId());
+
+        (uint256 paid, uint256 received) = _swap(key, zeroForOne, int256(amountOut));
+        assertEq(paid, quoted);
+        assertEq(received, amountOut);
+    }
+
+    /// @dev Input-token code can still run inside the sync-settle window: the pool sends its input fee to PoolFees
+    ///      during `swap`, after the output payout. A donation of output to the PoolManager there is measured as
+    ///      output and settles consistently: exact-in pays the swapper the extra, exact-out reverts on its output
+    ///      check. Either way no delta is left unsettled.
+    function test_inputTokenCallback_duringPoolFeeTransfer_exactIn() public {
+        (PoolKey memory key, MockCallbackERC20 cb, MockERC20 plain, bool zeroForOne) = _callbackPool();
+        cb.setDonation(address(poolManager), callbackPool, address(plain), 100 ether);
+        uint256 amountIn = 1_000 ether;
+        uint256 quoted = hook.quote(zeroForOne, -int256(amountIn), key.toId());
+
+        (uint256 paid, uint256 received) = _swap(key, zeroForOne, -int256(amountIn));
+        assertEq(paid, amountIn);
+        assertEq(received, quoted + 100 ether);
+    }
+
+    function test_inputTokenCallback_duringPoolFeeTransfer_exactOut_reverts() public {
+        (PoolKey memory key, MockCallbackERC20 cb, MockERC20 plain, bool zeroForOne) = _callbackPool();
+        cb.setDonation(address(poolManager), callbackPool, address(plain), 100 ether);
+        _swapRevertsWith(
+            key, zeroForOne, int256(1_000 ether), abi.encodeWithSelector(Agg.UnexpectedSwapOutputDelta.selector)
+        );
+    }
+
+    /// @dev The output token's transfer into the PoolManager re-syncs it, so `settle()` would credit nothing while the
+    ///      hook measured a positive output. The hook reverts with `SettledAmountMismatch` instead of leaving an
+    ///      unsettled delta. Acknowledged: only swaps that buy such a token are affected, and nothing is lost.
+    function test_outputTokenCallback_resync_revertsSettledAmountMismatch() public {
+        (PoolKey memory key, MockCallbackERC20 cb,, bool callbackIsInput) = _callbackPool();
+        cb.setResyncOnReceive(address(poolManager), true);
+        bool zeroForOne = !callbackIsInput;
+        bytes memory reason = abi.encodeWithSelector(Agg.SettledAmountMismatch.selector);
+        _swapRevertsWith(key, zeroForOne, -int256(1_000 ether), reason);
+        _swapRevertsWith(key, zeroForOne, int256(1_000 ether), reason);
     }
 
     // ---------------------------------------------------------------------------------------------------------------

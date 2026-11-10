@@ -48,6 +48,7 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     error ExternalPoolNotFound();
     error ExternalPoolMismatch();
     error UnexpectedSwapOutputDelta();
+    error SettledAmountMismatch();
     error AmountInZero();
     error AmountOutZero();
     error InsufficientLiquidity();
@@ -159,8 +160,6 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
         address tokenIn = Currency.unwrap(takeCurrency);
         bool zeroForOne = params.zeroForOne;
 
-        poolManager.sync(settleCurrency);
-
         uint256 amountOut;
         if (params.amountSpecified < 0) {
             amountTake = uint256(-params.amountSpecified);
@@ -173,11 +172,18 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
             poolManager.take(takeCurrency, pool, amountTake);
         }
 
+        // Sync only after `take`: the input token's transfer runs arbitrary token code that could move the
+        // PoolManager's output balance, so syncing earlier would leave `settle()` crediting against a different
+        // baseline than the snapshot below and strand a hook delta.
+        poolManager.sync(settleCurrency);
         uint256 balanceSettleBefore = settleCurrency.balanceOf(address(poolManager));
         IVelodromeV2Pool(pool).swap(zeroForOne ? 0 : amountOut, zeroForOne ? amountOut : 0, address(poolManager), "");
         amountSettle = settleCurrency.balanceOf(address(poolManager)) - balanceSettleBefore;
 
-        poolManager.settle();
+        // The settled credit must equal the measured output reported through `beforeSwap`. They differ only if token
+        // code running inside the pool's swap (the output payout or the input fee transfer) touches the PoolManager's
+        // sync state; revert with a clear error instead of leaving an unsettled delta.
+        if (poolManager.settle() != amountSettle) revert SettledAmountMismatch();
         hasSettled = true;
 
         if (params.amountSpecified > 0 && uint256(params.amountSpecified) != amountSettle) {
