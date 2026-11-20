@@ -665,6 +665,28 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
     }
 
     // ---------------------------------------------------------------------------------------------------------------
+    // Extreme reserves (OpenZeppelin N-01, N-05)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// @notice Real pool of this hook's curve with exactly (`r0`, `r1`) reserves, reached by a small balanced first
+    ///         mint (the pool's own `mint` would overflow at these sizes) and then donating and syncing the rest
+    function _extremePool(uint256 r0, uint256 r1) internal returns (PoolKey memory key, address p) {
+        (MockERC20 t0, MockERC20 t1) = _sortedTokens(18, 18);
+        p = _deployRealPool(address(t0), address(t1), _stable());
+        uint256 seed = r0 < r1 ? r0 : r1;
+        if (seed > 1e18) seed = 1e18;
+        t0.mint(p, seed);
+        t1.mint(p, seed);
+        IVelodromeV2PoolMint(p).mint(address(0xdead));
+        t0.mint(p, r0 - seed);
+        t1.mint(p, r1 - seed);
+        IVelodromeV2PoolMint(p).sync();
+        key = _poolKey(address(t0), address(t1));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, t0, t1, 1e30);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
     // Views
     // ---------------------------------------------------------------------------------------------------------------
 
@@ -758,6 +780,39 @@ contract VelodromeV2VolatileAggregatorUnitTest is VelodromeV2AggregatorUnitTest 
         vm.expectRevert(Agg.ExactOutputUnfillable.selector);
         hook.quote(true, amountOut, key.toId());
         _swapRevertsWith(key, true, amountOut, abi.encodeWithSelector(Agg.ExactOutputUnfillable.selector));
+    }
+
+    /// @dev N-01: reserves `2^128 - 1` and `2^128 + 1`. A 1-unit trade prices fine on both paths, but leaves both
+    ///      balances at `2^128`, so the pool's `x * y` check overflows and `swap` panics. The quote now rejects it, and
+    ///      the swap reverts with the same error instead of the pool's panic.
+    function test_postSwapInvariantOverflow_rejected() public {
+        (PoolKey memory key,) = _extremePool(2 ** 128 - 1, 2 ** 128 + 1);
+        PoolId id = key.toId();
+        vm.expectRevert(Agg.InsufficientLiquidity.selector);
+        hook.quote(true, -1, id);
+        vm.expectRevert(Agg.InsufficientLiquidity.selector);
+        hook.quote(true, 1, id);
+        _swapRevertsWith(key, true, -1, abi.encodeWithSelector(Agg.InsufficientLiquidity.selector));
+    }
+
+    /// @dev N-05: a near-total drain of a pool whose reserve product is just below `2^256` needs a net input so large
+    ///      that grossing it up for the fee overflowed (`Panic`). It now reverts `ExactOutputUnfillable`.
+    function test_exactOut_grossUpOverflow_revertsUnfillable() public {
+        uint256 rOut = 2 ** 55;
+        uint256 rIn = type(uint256).max / rOut;
+        (PoolKey memory key,) = _extremePool(rIn, rOut);
+        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
+        hook.quote(true, int256(rOut - 1), key.toId());
+    }
+
+    /// @dev N-05: the closed form `amountOut * reserveIn / (reserveOut - amountOut)` itself overflowed (`Panic`) once
+    ///      the net input reaches `2^256`, which needs a reserve product above `2^256`. It now reverts
+    ///      `ExactOutputUnfillable` too.
+    function test_exactOut_closedFormOverflow_revertsUnfillable() public {
+        uint256 rOut = 2 ** 10;
+        (PoolKey memory key,) = _extremePool(2 ** 250, rOut);
+        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
+        hook.quote(true, int256(rOut - 1), key.toId());
     }
 }
 
@@ -1014,6 +1069,42 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
             assertEq(received, amountOut);
             assertEq(paid, q);
         }
+    }
+
+    /// @dev N-05: balanced reserves of 1e11 whole tokens overflow the pool's own invariant (every swap reverts there),
+    ///      and the exact-output state used the checked `_f`, so the quote panicked. It now reverts
+    ///      `ExactOutputUnfillable`.
+    function test_exactOut_invariantOverflow_revertsUnfillable() public {
+        (PoolKey memory key,) = _extremePool(1e29, 1e29);
+        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
+        hook.quote(true, 1 ether, key.toId());
+    }
+
+    /// @dev N-01: with an input token above 18 decimals the pool's `K` check normalizes reserve + input together,
+    ///      which can land one unit above the separately normalized values `getAmountOut` used. At the overflow
+    ///      boundary that unit decides whether the pool's invariant overflows; the exact-input check normalizes the
+    ///      sum the way the pool does.
+    function test_postSwapInvariantFits_normalizesTheSum() public {
+        VelodromeV2StableAggregatorHarness h = _harness();
+        uint256 decIn = 1e24; // 24-decimal input: 1e6 raw units per normalized unit
+        uint256 y = 4e28; // normalized output-side balance after the swap
+        // Largest normalized x with an in-range invariant against y.
+        uint256 lo = 0;
+        uint256 hi = 2 ** 128;
+        while (hi - lo > 1) {
+            uint256 mid = lo + (hi - lo) / 2;
+            (bool ok,) = h.tryCurve(mid, y);
+            if (ok) lo = mid;
+            else hi = mid;
+        }
+        uint256 xMax = lo;
+        // reserve and input each floor to a total of xMax when normalized separately, but their sum normalizes to
+        // xMax + 1.
+        uint256 reserveIn = (xMax - 1) * 1e6 + 999_999;
+        uint256 amountIn = 1 * 1e6 + 1;
+        assertEq(reserveIn / 1e6 + amountIn / 1e6, xMax);
+        assertTrue(h.normalizedInvariantFits(xMax * 1e6, decIn, y, 1e18));
+        assertFalse(h.normalizedInvariantFits(reserveIn + amountIn, decIn, y, 1e18));
     }
 }
 

@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage s
 
 # VelodromeV2StableAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/4dbf8ce5a71ba53bb0322649e7f1bec547809586/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d2aae0440746504a8ea8db7018234f60ed77d50d/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
 
 **Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
 
@@ -46,6 +46,17 @@ Newton iteration cap for the curve inversion (same bound as the pool's own `_get
 
 ```solidity
 uint256 internal constant MAX_SOLVER_ITERATIONS = 255;
+```
+
+## State Variables
+
+### _poolDecimals
+
+Each registered pool's `10 ** decimals` per token, as its `metadata()` reports them: low 128 bits
+token0, high 128 bits token1. The pool sets them once in `initialize` and never changes them.
+
+```solidity
+mapping(address pool => uint256) private _poolDecimals;
 ```
 
 ## Functions
@@ -99,6 +110,122 @@ function _tickSpacing() internal pure override returns (int24);
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `int24` |  |
 
+<a id="_onregister-address"></a>
+
+### _onRegister
+
+Called once when a pool is registered, after all registration checks pass
+
+<i>
+
+Caches the pool's decimal scales, which every stable pricing path normalizes with.
+
+</i>
+
+```solidity
+function _onRegister(address pool) internal override;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+
+<a id="_decimals-address-bool"></a>
+
+### _decimals
+
+The pool's cached `10 ** decimals` for the input and output token
+
+```solidity
+function _decimals(address pool, bool zeroForOne) internal view returns (uint256 decIn, uint256 decOut);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| zeroForOne | `bool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| decIn | `uint256` |  |
+| decOut | `uint256` |  |
+
+<a id="_postswapinvariantfits-address-bool-bool-uint256-uint256-uint256-uint256"></a>
+
+### _postSwapInvariantFits
+
+Whether the pool's invariant, evaluated on the balances after the swap, fits in 256 bits
+
+<i>
+
+Exact-output already settles on `_exactOutFills`, which evaluates the pool's check exactly and treats an
+overflow as unfillable. Exact-input prices with the pool's `getAmountOut`, which normalizes the reserve and
+the input separately, while the pool's `K` check normalizes their sum (one unit higher for inputs above 18
+decimals), so check the post-swap invariant here on the summed balance before the fee deduction.
+
+</i>
+
+```solidity
+function _postSwapInvariantFits(
+        address pool,
+        bool zeroForOne,
+        bool exactInput,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountIn,
+        uint256 amountOut
+    ) internal view override returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+| zeroForOne | `bool` | Whether the swap is from token0 to token1 |
+| exactInput | `bool` | Whether the swap is exact-input |
+| reserveIn | `uint256` | The input-side reserve |
+| reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
+| amountIn | `uint256` | The input the pool receives |
+| amountOut | `uint256` | The output the pool releases |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_normalizedinvariantfits-uint256-uint256-uint256-uint256"></a>
+
+### _normalizedInvariantFits
+
+Whether the pool's `_k` on raw balances `(a, b)` with scales `(decA, decB)` evaluates without overflow
+
+```solidity
+function _normalizedInvariantFits(uint256 a, uint256 decA, uint256 b, uint256 decB) internal pure returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| a | `uint256` |  |
+| decA | `uint256` |  |
+| b | `uint256` |  |
+| decB | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
 <a id="_exactoutputinput-address-address-bool-uint256-uint256-uint256"></a>
 
 ### _exactOutputInput
@@ -141,6 +268,43 @@ function _exactOutputInput(
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `uint256` | The smallest gross input (fee included) the pool fills `amountOut` for |
+
+<a id="_exactoutstate-address-bool-uint256-uint256-uint256"></a>
+
+### _exactOutState
+
+Builds the exact-output search state from the pool's reserves, cached decimals and live fee
+
+<i>
+
+Reserves large enough to overflow the normalization or the pool's own invariant leave no input that fills
+(the pool's checked `_k` reverts on every swap), so they revert `ExactOutputUnfillable` rather than panic.
+
+</i>
+
+```solidity
+function _exactOutState(address pool, bool zeroForOne, uint256 reserveIn, uint256 reserveOut, uint256 amountOut)
+        internal
+        view
+        returns (ExactOutState memory s, uint256 xBefore);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| zeroForOne | `bool` |  |
+| reserveIn | `uint256` |  |
+| reserveOut | `uint256` |  |
+| amountOut | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| s | `ExactOutState` | The search state |
+| xBefore | `uint256` | The input-side reserve, 1e18-normalized |
 
 <a id="_smallestfillinginput-exactoutstate-uint256"></a>
 
@@ -413,6 +577,14 @@ function _tryD(uint256 x0, uint256 y) internal pure returns (bool, uint256);
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `bool` |  |
 | &lt;none&gt; | `uint256` |  |
+
+## Errors
+
+### UnsupportedDecimals
+
+```solidity
+error UnsupportedDecimals();
+```
 
 ## Structs
 

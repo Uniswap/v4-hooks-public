@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage v
 
 # VelodromeV2VolatileAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/4dbf8ce5a71ba53bb0322649e7f1bec547809586/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d2aae0440746504a8ea8db7018234f60ed77d50d/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
 
 **Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
 
@@ -140,6 +140,84 @@ function _exactOutputInput(
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `uint256` | The smallest gross input (fee included) the pool fills `amountOut` for |
+
+<a id="_netinputexceedstake-uint256-uint256-uint256"></a>
+
+### _netInputExceedsTake
+
+Whether `ceil(amountOut * reserveIn / reserveOutAfter)` exceeds `MAX_TAKE_AMOUNT`
+
+<i>
+
+Compares the full 512-bit products `amountOut * reserveIn` and `MAX_TAKE_AMOUNT * reserveOutAfter`, so
+neither the closed form nor the fee gross-up can overflow (and panic) on a trade the PoolManager could not
+take anyway; past this check the net input is at most `MAX_TAKE_AMOUNT`.
+
+</i>
+
+```solidity
+function _netInputExceedsTake(uint256 amountOut, uint256 reserveIn, uint256 reserveOutAfter)
+        internal
+        pure
+        returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountOut | `uint256` |  |
+| reserveIn | `uint256` |  |
+| reserveOutAfter | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_postswapinvariantfits-address-bool-bool-uint256-uint256-uint256-uint256"></a>
+
+### _postSwapInvariantFits
+
+Whether the pool's invariant, evaluated on the balances after the swap, fits in 256 bits
+
+<i>
+
+The pool's `K` check is `balanceIn * balanceOut` on raw balances. Uses the input before the fee deduction
+(an upper bound on the pool's post-fee balance).
+
+</i>
+
+```solidity
+function _postSwapInvariantFits(
+        address,
+        bool,
+        bool,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountIn,
+        uint256 amountOut
+    ) internal pure override returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `address` | The external pool |
+| _ | `bool` | Whether the swap is from token0 to token1 |
+| _ | `bool` | Whether the swap is exact-input |
+| reserveIn | `uint256` | The input-side reserve |
+| reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
+| amountIn | `uint256` | The input the pool receives |
+| amountOut | `uint256` | The output the pool releases |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
 
 <a id="_confirmfullfill-address-address-uint256-uint256"></a>
 

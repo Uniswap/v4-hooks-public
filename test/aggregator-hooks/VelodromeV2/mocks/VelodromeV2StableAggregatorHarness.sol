@@ -28,6 +28,15 @@ contract VelodromeV2StableAggregatorHarness is VelodromeV2StableAggregator {
         return _f(x0, y);
     }
 
+    function tryCurve(uint256 x0, uint256 y) external pure returns (bool, uint256) {
+        return _tryF(x0, y);
+    }
+
+    /// @notice `_normalizedInvariantFits` (the stable exact-input post-swap overflow check)
+    function normalizedInvariantFits(uint256 a, uint256 decA, uint256 b, uint256 decB) external pure returns (bool) {
+        return _normalizedInvariantFits(a, decA, b, decB);
+    }
+
     /// @notice `_exactOutFills` for a pool state given raw reserves (`dec*` are `10 ** decimals`)
     function exactOutFills(
         uint256 decIn,

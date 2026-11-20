@@ -136,6 +136,7 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
             revert PairAlreadyHasCanonicalPool(existing.toId());
         }
         _canonicalPoolKeyByAddress[pool] = key;
+        _onRegister(pool);
 
         poolIdToExternalPool[key.toId()] = pool;
         _initializedPools.push(key);
@@ -180,8 +181,7 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
             // Count the input as the pool will in `swap`: balance minus stored reserve. Measuring the balance change
             // instead overcounts when the transfer itself trades on this pool (tax tokens that sell their accrued tax
             // on transfer), which moves the reserve before the sold tokens are credited.
-            (uint256 reserve0, uint256 reserve1,) = IVelodromeV2Pool(pool).getReserves();
-            uint256 reserveIn = zeroForOne ? reserve0 : reserve1;
+            (uint256 reserveIn,) = _reservesInOut(pool, zeroForOne);
             uint256 balanceIn = takeCurrency.balanceOf(pool);
             if (balanceIn < reserveIn) revert PoolBalanceBelowReserve();
             (, amountOut) = _computeSwap(pool, tokenIn, zeroForOne, true, balanceIn - reserveIn);
@@ -231,8 +231,7 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     {
         if (IVelodromeV2PoolFactory(factory).isPaused()) revert FactoryPaused();
 
-        (uint256 reserve0, uint256 reserve1,) = IVelodromeV2Pool(pool).getReserves();
-        (uint256 reserveIn, uint256 reserveOut) = zeroForOne ? (reserve0, reserve1) : (reserve1, reserve0);
+        (uint256 reserveIn, uint256 reserveOut) = _reservesInOut(pool, zeroForOne);
         if (reserveIn == 0 || reserveOut == 0) revert InsufficientLiquidity();
 
         if (exactInput) {
@@ -250,6 +249,13 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
             // A near-total drain of a lopsided pool can need more input than the PoolManager can `take`; revert here
             // so the quote fails the same way the swap would.
             if (amountIn > MAX_TAKE_AMOUNT) revert ExactOutputUnfillable();
+        }
+
+        // The pool evaluates its invariant on the post-swap balances with checked math, so a swap whose post-swap
+        // invariant overflows reverts inside the pool even though the pricing above succeeded. Reject it here so the
+        // quote fails the same way.
+        if (!_postSwapInvariantFits(pool, zeroForOne, exactInput, reserveIn, reserveOut, amountIn, amountOut)) {
+            revert InsufficientLiquidity();
         }
     }
 
@@ -277,7 +283,36 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
         uint256 amountOut
     ) internal view virtual returns (uint256 amountIn);
 
-    /// @notice The pool's live swap fee in basis points, as its own `swap` and `getAmountOut` read it
+    /// @notice Called once when a pool is registered, after all registration checks pass
+    /// @param pool The external pool
+    function _onRegister(address pool) internal virtual {}
+
+    /// @notice Whether the pool's invariant, evaluated on the balances after the swap, fits in 256 bits
+    /// @param pool The external pool
+    /// @param zeroForOne Whether the swap is from token0 to token1
+    /// @param exactInput Whether the swap is exact-input
+    /// @param reserveIn The input-side reserve
+    /// @param reserveOut The output-side reserve (greater than `amountOut`)
+    /// @param amountIn The input the pool receives
+    /// @param amountOut The output the pool releases
+    /// @dev Implementations may be conservative (ignore the fee the pool deducts before its check, which only lowers
+    ///      the input-side balance): that only rejects swaps within a fraction of the fee of the overflow bound.
+    function _postSwapInvariantFits(
+        address pool,
+        bool zeroForOne,
+        bool exactInput,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountIn,
+        uint256 amountOut
+    ) internal view virtual returns (bool);
+
+    /// @notice The pool's live swap fee in basis points, as read when the hook prices the swap
+    /// @dev The pool reads the fee again inside its own `swap`, after the input transfer and the output transfer have
+    ///      run token code. The fee is mutable by the factory's fee manager, so if it changes between the two reads
+    ///      (only possible from within that token code), the pool applies the new fee: a lowered fee leaves the trader
+    ///      having paid for the earlier one (the difference stays in the pool), a raised fee makes the pool's `K`
+    ///      check revert the swap.
     function _swapFee(address pool) internal view returns (uint256) {
         return IVelodromeV2PoolFactory(factory).getFee(pool, _stable());
     }
@@ -288,6 +323,16 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     ///      `amountIn > (netIn - 1) * 10_000 / (10_000 - fee)`. `netIn` is at least 1 here.
     function _grossUpForFee(uint256 netIn, uint256 fee) internal pure returns (uint256) {
         return Math.mulDiv(netIn - 1, FEE_DENOMINATOR, FEE_DENOMINATOR - fee) + 1;
+    }
+
+    /// @notice The pool's stored reserves, oriented input-first
+    function _reservesInOut(address pool, bool zeroForOne)
+        internal
+        view
+        returns (uint256 reserveIn, uint256 reserveOut)
+    {
+        (uint256 reserve0, uint256 reserve1,) = IVelodromeV2Pool(pool).getReserves();
+        (reserveIn, reserveOut) = zeroForOne ? (reserve0, reserve1) : (reserve1, reserve0);
     }
 
     function _externalPool(PoolId poolId) private view returns (address pool) {

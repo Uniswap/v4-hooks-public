@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/99b1b5fd70372155b922a64d2358fe807974308b/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d2aae0440746504a8ea8db7018234f60ed77d50d/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -377,11 +377,80 @@ function _exactOutputInput(
 | ---- | ---- | ----------- |
 | amountIn | `uint256` | The smallest gross input (fee included) the pool fills `amountOut` for |
 
+<a id="_onregister-address"></a>
+
+### _onRegister
+
+Called once when a pool is registered, after all registration checks pass
+
+```solidity
+function _onRegister(address pool) internal virtual;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+
+<a id="_postswapinvariantfits-address-bool-bool-uint256-uint256-uint256-uint256"></a>
+
+### _postSwapInvariantFits
+
+Whether the pool's invariant, evaluated on the balances after the swap, fits in 256 bits
+
+<i>
+
+Implementations may be conservative (ignore the fee the pool deducts before its check, which only lowers
+the input-side balance): that only rejects swaps within a fraction of the fee of the overflow bound.
+
+</i>
+
+```solidity
+function _postSwapInvariantFits(
+        address pool,
+        bool zeroForOne,
+        bool exactInput,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountIn,
+        uint256 amountOut
+    ) internal view virtual returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+| zeroForOne | `bool` | Whether the swap is from token0 to token1 |
+| exactInput | `bool` | Whether the swap is exact-input |
+| reserveIn | `uint256` | The input-side reserve |
+| reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
+| amountIn | `uint256` | The input the pool receives |
+| amountOut | `uint256` | The output the pool releases |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
 <a id="_swapfee-address"></a>
 
 ### _swapFee
 
-The pool's live swap fee in basis points, as its own `swap` and `getAmountOut` read it
+The pool's live swap fee in basis points, as read when the hook prices the swap
+
+<i>
+
+The pool reads the fee again inside its own `swap`, after the input transfer and the output transfer have
+run token code. The fee is mutable by the factory's fee manager, so if it changes between the two reads
+(only possible from within that token code), the pool applies the new fee: a lowered fee leaves the trader
+having paid for the earlier one (the difference stays in the pool), a raised fee makes the pool's `K`
+check revert the swap.
+
+</i>
 
 ```solidity
 function _swapFee(address pool) internal view returns (uint256);
@@ -429,6 +498,33 @@ function _grossUpForFee(uint256 netIn, uint256 fee) internal pure returns (uint2
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `uint256` |  |
+
+<a id="_reservesinout-address-bool"></a>
+
+### _reservesInOut
+
+The pool's stored reserves, oriented input-first
+
+```solidity
+function _reservesInOut(address pool, bool zeroForOne)
+        internal
+        view
+        returns (uint256 reserveIn, uint256 reserveOut);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| zeroForOne | `bool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| reserveIn | `uint256` |  |
+| reserveOut | `uint256` |  |
 
 <a id="_externalpool-poolid"></a>
 

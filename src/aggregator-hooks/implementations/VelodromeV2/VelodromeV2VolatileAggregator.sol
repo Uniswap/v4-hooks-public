@@ -50,8 +50,43 @@ contract VelodromeV2VolatileAggregator is BaseVelodromeV2Aggregator {
         uint256 reserveOut,
         uint256 amountOut
     ) internal view override returns (uint256) {
+        if (_netInputExceedsTake(amountOut, reserveIn, reserveOut - amountOut)) {
+            revert ExactOutputUnfillable();
+        }
         uint256 netIn = Math.mulDiv(amountOut, reserveIn, reserveOut - amountOut, Math.Rounding.Ceil);
         return _confirmFullFill(pool, tokenIn, _grossUpForFee(netIn, _swapFee(pool)), amountOut);
+    }
+
+    /// @notice Whether `ceil(amountOut * reserveIn / reserveOutAfter)` exceeds `MAX_TAKE_AMOUNT`
+    /// @dev Compares the full 512-bit products `amountOut * reserveIn` and `MAX_TAKE_AMOUNT * reserveOutAfter`, so
+    ///      neither the closed form nor the fee gross-up can overflow (and panic) on a trade the PoolManager could not
+    ///      take anyway; past this check the net input is at most `MAX_TAKE_AMOUNT`.
+    function _netInputExceedsTake(uint256 amountOut, uint256 reserveIn, uint256 reserveOutAfter)
+        internal
+        pure
+        returns (bool)
+    {
+        (uint256 needHi, uint256 needLo) = Math.mul512(amountOut, reserveIn);
+        (uint256 capHi, uint256 capLo) = Math.mul512(MAX_TAKE_AMOUNT, reserveOutAfter);
+        return needHi > capHi || (needHi == capHi && needLo > capLo);
+    }
+
+    /// @inheritdoc BaseVelodromeV2Aggregator
+    /// @dev The pool's `K` check is `balanceIn * balanceOut` on raw balances. Uses the input before the fee deduction
+    ///      (an upper bound on the pool's post-fee balance).
+    function _postSwapInvariantFits(
+        address,
+        bool,
+        bool,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountIn,
+        uint256 amountOut
+    ) internal pure override returns (bool) {
+        (bool ok, uint256 balanceIn) = Math.tryAdd(reserveIn, amountIn);
+        if (!ok) return false;
+        (ok,) = Math.tryMul(balanceIn, reserveOut - amountOut);
+        return ok;
     }
 
     /// @notice Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`, bumping it if short

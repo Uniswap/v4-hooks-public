@@ -23,6 +23,12 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
     /// @notice Newton iteration cap for the curve inversion (same bound as the pool's own `_get_y`)
     uint256 internal constant MAX_SOLVER_ITERATIONS = 255;
 
+    /// @notice Each registered pool's `10 ** decimals` per token, as its `metadata()` reports them: low 128 bits
+    ///         token0, high 128 bits token1. The pool sets them once in `initialize` and never changes them.
+    mapping(address pool => uint256) private _poolDecimals;
+
+    error UnsupportedDecimals();
+
     /// @notice What an exact-output search needs from the pool, oriented input-first
     /// @param decIn 10 ** decimals of the input token
     /// @param reserveIn The input-side reserve, raw
@@ -53,6 +59,54 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
     }
 
     /// @inheritdoc BaseVelodromeV2Aggregator
+    /// @dev Caches the pool's decimal scales, which every stable pricing path normalizes with.
+    function _onRegister(address pool) internal override {
+        (uint256 dec0, uint256 dec1,,,,,) = IVelodromeV2Pool(pool).metadata();
+        if (dec0 == 0 || dec1 == 0 || dec0 > type(uint128).max || dec1 > type(uint128).max) {
+            revert UnsupportedDecimals();
+        }
+        _poolDecimals[pool] = dec0 | (dec1 << 128);
+    }
+
+    /// @notice The pool's cached `10 ** decimals` for the input and output token
+    function _decimals(address pool, bool zeroForOne) internal view returns (uint256 decIn, uint256 decOut) {
+        uint256 packed = _poolDecimals[pool];
+        (uint256 dec0, uint256 dec1) = (packed & type(uint128).max, packed >> 128);
+        (decIn, decOut) = zeroForOne ? (dec0, dec1) : (dec1, dec0);
+    }
+
+    /// @inheritdoc BaseVelodromeV2Aggregator
+    /// @dev Exact-output already settles on `_exactOutFills`, which evaluates the pool's check exactly and treats an
+    ///      overflow as unfillable. Exact-input prices with the pool's `getAmountOut`, which normalizes the reserve and
+    ///      the input separately, while the pool's `K` check normalizes their sum (one unit higher for inputs above 18
+    ///      decimals), so check the post-swap invariant here on the summed balance before the fee deduction.
+    function _postSwapInvariantFits(
+        address pool,
+        bool zeroForOne,
+        bool exactInput,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountIn,
+        uint256 amountOut
+    ) internal view override returns (bool) {
+        if (!exactInput) return true;
+        (uint256 decIn, uint256 decOut) = _decimals(pool, zeroForOne);
+        (bool ok, uint256 balanceIn) = Math.tryAdd(reserveIn, amountIn);
+        return ok && _normalizedInvariantFits(balanceIn, decIn, reserveOut - amountOut, decOut);
+    }
+
+    /// @notice Whether the pool's `_k` on raw balances `(a, b)` with scales `(decA, decB)` evaluates without overflow
+    function _normalizedInvariantFits(uint256 a, uint256 decA, uint256 b, uint256 decB) internal pure returns (bool) {
+        (bool ok, uint256 x) = Math.tryMul(a, 1e18);
+        if (!ok) return false;
+        uint256 y;
+        (ok, y) = Math.tryMul(b, 1e18);
+        if (!ok) return false;
+        (ok,) = _tryF(x / decA, y / decB);
+        return ok;
+    }
+
+    /// @inheritdoc BaseVelodromeV2Aggregator
     /// @dev Solves the curve on 1e18-normalized balances for a candidate (`_stableNetInput`, grossed up for the fee),
     ///      then returns the smallest input `_exactOutFills` accepts, searching up or down from the candidate. Checking
     ///      the pool's `K` condition rather than its rounded `getAmountOut` keeps the quote exact in dust and heavily
@@ -65,20 +119,37 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
         uint256 reserveOut,
         uint256 amountOut
     ) internal view override returns (uint256) {
-        (uint256 dec0, uint256 dec1,,,,,) = IVelodromeV2Pool(pool).metadata();
-        (uint256 decIn, uint256 decOut) = zeroForOne ? (dec0, dec1) : (dec1, dec0);
+        (ExactOutState memory s, uint256 xBefore) = _exactOutState(pool, zeroForOne, reserveIn, reserveOut, amountOut);
+        uint256 netIn = _stableNetInput(s.kBefore, xBefore, s.yAfter, s.decIn);
+        return _smallestFillingInput(s, _grossUpForFee(netIn, s.fee));
+    }
 
-        ExactOutState memory s;
+    /// @notice Builds the exact-output search state from the pool's reserves, cached decimals and live fee
+    /// @return s The search state
+    /// @return xBefore The input-side reserve, 1e18-normalized
+    /// @dev Reserves large enough to overflow the normalization or the pool's own invariant leave no input that fills
+    ///      (the pool's checked `_k` reverts on every swap), so they revert `ExactOutputUnfillable` rather than panic.
+    function _exactOutState(address pool, bool zeroForOne, uint256 reserveIn, uint256 reserveOut, uint256 amountOut)
+        internal
+        view
+        returns (ExactOutState memory s, uint256 xBefore)
+    {
+        (uint256 decIn, uint256 decOut) = _decimals(pool, zeroForOne);
         s.decIn = decIn;
         s.reserveIn = reserveIn;
-        s.yAfter = (reserveOut - amountOut) * 1e18 / decOut;
         s.fee = _swapFee(pool);
-        uint256 xBefore = reserveIn * 1e18 / decIn;
+        (bool ok, uint256 scaledIn) = Math.tryMul(reserveIn, 1e18);
+        if (!ok) revert ExactOutputUnfillable();
+        uint256 scaledOut;
+        (ok, scaledOut) = Math.tryMul(reserveOut, 1e18);
+        if (!ok) revert ExactOutputUnfillable();
+        xBefore = scaledIn / decIn;
+        s.yAfter = (reserveOut - amountOut) * 1e18 / decOut; // <= scaledOut, cannot overflow
         // The invariant is symmetric, so the in/out orientation gives the pool's `_k(reserve0, reserve1)`.
-        s.kBefore = _f(xBefore, reserveOut * 1e18 / decOut);
-
-        uint256 netIn = _stableNetInput(s.kBefore, xBefore, s.yAfter, decIn);
-        return _smallestFillingInput(s, _grossUpForFee(netIn, s.fee));
+        uint256 kBefore;
+        (ok, kBefore) = _tryF(xBefore, scaledOut / decOut);
+        if (!ok) revert ExactOutputUnfillable();
+        s.kBefore = kBefore;
     }
 
     /// @notice Smallest gross input in `[1, MAX_TAKE_AMOUNT]` that `_exactOutFills` accepts, searching from `candidate`
@@ -118,8 +189,10 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
     ///      pool holds no unsynced balance; any it does hold only adds to the input it sees.
     function _exactOutFills(ExactOutState memory s, uint256 amountIn) internal pure returns (bool) {
         if (amountIn > MAX_TAKE_AMOUNT) return false;
-        uint256 balanceIn = s.reserveIn + amountIn - (amountIn * s.fee) / FEE_DENOMINATOR;
-        (bool ok, uint256 scaled) = Math.tryMul(balanceIn, 1e18);
+        (bool ok, uint256 balanceIn) = Math.tryAdd(s.reserveIn, amountIn - (amountIn * s.fee) / FEE_DENOMINATOR);
+        if (!ok) return false;
+        uint256 scaled;
+        (ok, scaled) = Math.tryMul(balanceIn, 1e18);
         if (!ok) return false;
         uint256 k;
         (ok, k) = _tryF(scaled / s.decIn, s.yAfter);
