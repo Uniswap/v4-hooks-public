@@ -150,8 +150,12 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     ///      the output to the PoolManager and checks its invariant. The PoolManager must already hold the input.
     ///      Exact-in prices the input as the pool counts it, its balance after the transfer minus its stored reserve,
     ///      so a fee taken on the transfer (fee-on-transfer) gives a smaller output rather than a revert. Exact-out does
-    ///      not support fee-on-transfer input (the pool's `K` check reverts) and reverts unless exactly the requested
-    ///      output reaches the PoolManager.
+    ///      not support fee-on-transfer input (the pool's `K` check reverts).
+    ///      The output is checked against what the pool was asked to pay: exact-in reverts unless at least `amountOut`
+    ///      reaches the PoolManager, exact-out unless exactly the requested amount does. Input-token code runs inside
+    ///      the pool's `swap` (its fee transfer) after the output has landed in the PoolManager, and could otherwise
+    ///      `settle`, `take` and re-`sync` that output away, leaving the hook to report what remains. As a consequence,
+    ///      output tokens that deliver less than sent (fee-on-transfer, rebasing down) are unsupported in both modes.
     ///      The hook calls `PoolManager.sync` and `settle` during the swap to pay the output in, which replaces any
     ///      open sync record. Integrators must complete their own `sync`, transfer and `settle` before calling `swap`.
     function _conductSwap(Currency settleCurrency, Currency takeCurrency, SwapParams calldata params, PoolId poolId)
@@ -200,7 +204,7 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
         if (poolManager.settle() != amountSettle) revert SettledAmountMismatch();
         hasSettled = true;
 
-        if (params.amountSpecified > 0 && uint256(params.amountSpecified) != amountSettle) {
+        if (params.amountSpecified > 0 ? amountSettle != amountOut : amountSettle < amountOut) {
             revert UnexpectedSwapOutputDelta();
         }
     }

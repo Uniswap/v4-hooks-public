@@ -579,6 +579,31 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
         assertEq(plain.balanceOf(address(integrator)), quoted);
     }
 
+    /// @dev L-01: the input token's code runs during the pool's fee transfer, after the output has reached the
+    ///      PoolManager, and settles, takes and re-syncs that output to a thief. The hook's measured output and
+    ///      `settle()` credit then both read zero; checking the output against what the pool was asked to pay reverts
+    ///      the swap instead of reporting the drained amount to the trader.
+    function test_inputTokenCallback_drainsOutputDuringFeeTransfer_reverts() public {
+        (PoolKey memory key, MockCallbackERC20 cb, MockERC20 plain, bool zeroForOne) = _callbackPool();
+        address thief = makeAddr("thief");
+        cb.setDrain(address(poolManager), callbackPool, address(plain), thief);
+        bytes memory reason = abi.encodeWithSelector(Agg.UnexpectedSwapOutputDelta.selector);
+        _swapRevertsWith(key, zeroForOne, -int256(1_000 ether), reason);
+        _swapRevertsWith(key, zeroForOne, int256(1_000 ether), reason);
+        assertEq(plain.balanceOf(thief), 0);
+    }
+
+    /// @dev A fee-on-transfer output token delivers less than the pool sent, which the exact-in output check cannot
+    ///      tell apart from a drain, so buying it reverts (exact-out already did).
+    function test_exactIn_feeOnTransferOutput_reverts() public {
+        (address p, PoolKey memory key, MockFeeOnTransferERC20 taxed) = _taxedPool(100);
+        taxed.setTax(p, 100);
+        bool zeroForOne = Currency.unwrap(key.currency0) != address(taxed);
+        _swapRevertsWith(
+            key, zeroForOne, -int256(1_000 ether), abi.encodeWithSelector(Agg.UnexpectedSwapOutputDelta.selector)
+        );
+    }
+
     /// @notice Real pool pairing a `MockSwapBackERC20` with a plain token; returns the direction selling it
     function _swapBackPool()
         internal
