@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/6d3f3f937c20aa9cc2f7ba15a29c09eb41cc9905/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/bbdc56333b4e811b3de5ca1d3778c5f1629ede82/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -225,9 +225,13 @@ Abstract function for contracts to implement conducting the swap on the aggregat
 <i>
 
 Optimistic-transfer swap: the input is sent from the PoolManager straight to the pool, then the pool sends
-the output to the PoolManager and checks its invariant. Exact-in measures the input that actually arrived
-(fee-on-transfer) before pricing. Exact-out does not support fee-on-transfer input (the pool's `K` check
-reverts) and reverts unless exactly the requested output reaches the PoolManager.
+the output to the PoolManager and checks its invariant. The PoolManager must already hold the input.
+Exact-in prices the input as the pool counts it, its balance after the transfer minus its stored reserve,
+so a fee taken on the transfer (fee-on-transfer) gives a smaller output rather than a revert. Exact-out does
+not support fee-on-transfer input (the pool's `K` check reverts) and reverts unless exactly the requested
+output reaches the PoolManager.
+The hook calls `PoolManager.sync` and `settle` during the swap to pay the output in, which replaces any
+open sync record. Integrators must complete their own `sync`, transfer and `settle` before calling `swap`.
 
 </i>
 
@@ -509,6 +513,12 @@ error UnexpectedSwapOutputDelta();
 
 ```solidity
 error SettledAmountMismatch();
+```
+
+### PoolBalanceBelowReserve
+
+```solidity
+error PoolBalanceBelowReserve();
 ```
 
 ### AmountInZero

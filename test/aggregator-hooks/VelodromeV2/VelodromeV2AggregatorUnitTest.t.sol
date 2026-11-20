@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
@@ -16,6 +17,7 @@ import {
 import {MockVelodromeV2Pool} from "./mocks/MockVelodromeV2Pool.sol";
 import {MockFeeOnTransferERC20} from "./mocks/MockFeeOnTransferERC20.sol";
 import {MockCallbackERC20} from "./mocks/MockCallbackERC20.sol";
+import {MockSwapBackERC20} from "./mocks/MockSwapBackERC20.sol";
 import {VelodromeV2StableAggregatorHarness} from "./mocks/VelodromeV2StableAggregatorHarness.sol";
 import {
     VelodromeV2StableAggregator
@@ -555,6 +557,76 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
         );
     }
 
+    /// @dev L-02: a payment left open (synced and transferred, not yet settled) when the swap starts must not be
+    ///      claimable by the input token's code during the hook's `take`. The hook syncs the output first, so the
+    ///      token's `settle()` credits nothing and the open payment is not stolen. (The open record is still replaced,
+    ///      as documented: integrators must settle their own payments before calling `swap`.)
+    function test_inputTokenCallback_cannotSettleOpenRecord() public {
+        (PoolKey memory key, MockCallbackERC20 cb, MockERC20 plain, bool zeroForOne) = _callbackPool();
+        MockERC20 other = new MockERC20("Other", "OTH", 18);
+        address thief = makeAddr("thief");
+        cb.setSteal(address(poolManager), address(other), thief);
+
+        // The open record has to live in the same call as the swap (transient storage is cleared between calls).
+        OpenRecordIntegrator integrator = new OpenRecordIntegrator();
+        uint256 amountIn = 1_000 ether;
+        cb.mint(address(integrator), amountIn);
+        other.mint(address(integrator), 50 ether);
+        uint256 quoted = hook.quote(zeroForOne, -int256(amountIn), key.toId());
+
+        integrator.run(poolManager, swapRouter, other, 50 ether, key, _swapParams(zeroForOne, -int256(amountIn)));
+        assertEq(other.balanceOf(thief), 0);
+        assertEq(plain.balanceOf(address(integrator)), quoted);
+    }
+
+    /// @notice Real pool pairing a `MockSwapBackERC20` with a plain token; returns the direction selling it
+    function _swapBackPool()
+        internal
+        returns (PoolKey memory key, MockSwapBackERC20 tax, address p, bool taxIsInputZeroForOne)
+    {
+        tax = new MockSwapBackERC20("Tax", "TAX", 18);
+        MockERC20 plain = new MockERC20("Plain", "PLN", 18);
+        p = _deployRealPool(address(tax), address(plain), _stable());
+        _seed(p, 1_000_000 ether, 1_000_000 ether);
+        (MockERC20 t0, MockERC20 t1) = address(tax) < address(plain) ? (MockERC20(tax), plain) : (plain, MockERC20(tax));
+        key = _poolKey(address(t0), address(t1));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        _fundAndApprove(alice, t0, t1, type(uint128).max);
+        taxIsInputZeroForOne = address(t0) == address(tax);
+    }
+
+    /// @dev L-03: the input token's transfer sells its accrued tax into the same pool, moving the reserve before the
+    ///      sold tokens are credited. Pricing on the pool's balance change would count the tax sale too and the pool
+    ///      would revert `K()`; pricing on balance minus reserve, as the pool does, fills at the post-tax-sale price.
+    function test_exactIn_inputTransferTradesOnPool_pricesWhatPoolCounts() public {
+        (PoolKey memory key, MockSwapBackERC20 tax, address p, bool zeroForOne) = _swapBackPool();
+        tax.arm(p, address(poolManager), 50_000 ether);
+        uint256 amountIn = 1_000 ether;
+
+        uint256 snap = vm.snapshotState();
+        tax.swapBack();
+        uint256 expected = IVelodromeV2Pool(p).getAmountOut(amountIn, address(tax));
+        vm.revertToState(snap);
+
+        (uint256 paid, uint256 received) = _swap(key, zeroForOne, -int256(amountIn));
+        assertEq(paid, amountIn);
+        assertEq(received, expected);
+    }
+
+    /// @dev Exact-in counts input as the pool does, so an unsynced balance already sitting in the pool goes to the
+    ///      swapper, as it does through Aerodrome's router (the pool's `K` check counts it either way).
+    function test_exactIn_unsyncedInputBalance_countedAsInput() public {
+        bool zeroForOne = true;
+        uint256 amountIn = 1_000 ether;
+        uint256 excess = 10 ether;
+        token0.mint(pool, excess);
+        uint256 expected = IVelodromeV2Pool(pool).getAmountOut(amountIn + excess, address(token0));
+
+        (uint256 paid, uint256 received) = _swap(poolKey, zeroForOne, -int256(amountIn));
+        assertEq(paid, amountIn);
+        assertEq(received, expected);
+    }
+
     /// @dev The output token's transfer into the PoolManager re-syncs it, so `settle()` would credit nothing while the
     ///      hook measured a positive output. The hook reverts with `SettledAmountMismatch` instead of leaving an
     ///      unsettled delta. Acknowledged: only swaps that buy such a token are affected, and nothing is lost.
@@ -917,5 +989,23 @@ contract VelodromeV2StableAggregatorUnitTest is VelodromeV2AggregatorUnitTest {
             assertEq(received, amountOut);
             assertEq(paid, q);
         }
+    }
+}
+
+/// @notice Integrator that leaves a payment open (sync + transfer, no settle) and then swaps in the same call
+contract OpenRecordIntegrator {
+    function run(
+        IPoolManager poolManager,
+        SafePoolSwapTest router,
+        MockERC20 openToken,
+        uint256 openAmount,
+        PoolKey memory key,
+        SwapParams memory params
+    ) external {
+        poolManager.sync(Currency.wrap(address(openToken)));
+        openToken.transfer(address(poolManager), openAmount);
+        MockERC20(Currency.unwrap(key.currency0)).approve(address(router), type(uint256).max);
+        MockERC20(Currency.unwrap(key.currency1)).approve(address(router), type(uint256).max);
+        router.swap(key, params, SafePoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}), "");
     }
 }

@@ -155,7 +155,7 @@ Singleton hooks route swaps through **Velodrome V2–lineage** classic pools —
   - Stable inverts `x^3y+y^3x` with a port of the pool's Newton solver (`_get_y`), falling back to bisection when its rounded steps cycle, its derivative rounds to zero or its arithmetic overflows (nearly drained output side). From that candidate it settles on the smallest input that passes a local copy of `Pool.swap`'s fee-adjusted `K` check, so the quote is exact even in dust pools where `getAmountOut` rounds a whole normalized unit away from what `K` allows.
   - Inputs the PoolManager cannot `take` (above `int128.max`) revert `ExactOutputUnfillable`. Quote and swap share one helper, so neither prices a partial fill: underfilled exact-output and zero-output exact-input revert in both paths.
 - **Pause**: when `factory.isPaused()`, quotes and swaps revert, so routers do not route into paused pools.
-- **Swap**: optimistic transfer like Uniswap V2 (input sent from the PoolManager to the pool, `swap(amount0Out, amount1Out, poolManager, "")` with empty data, so no pool callback). Fee-on-transfer input is priced on the amount that arrives for exact-input and is unsupported for exact-output.
+- **Swap**: optimistic transfer like Uniswap V2 (input sent from the PoolManager to the pool, `swap(amount0Out, amount1Out, poolManager, "")` with empty data, so no pool callback). Exact-input counts the input as the pool does (its balance after the transfer minus its stored reserve), so fee-on-transfer input is priced on what the pool receives; it is unsupported for exact-output. The hook calls `PoolManager.sync` and `settle` during the swap, so integrators must finish their own `sync`, transfer and `settle` before calling `swap`.
 
 #### Defined interfaces
 

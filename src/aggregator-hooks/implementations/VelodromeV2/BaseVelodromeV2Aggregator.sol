@@ -49,6 +49,7 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     error ExternalPoolMismatch();
     error UnexpectedSwapOutputDelta();
     error SettledAmountMismatch();
+    error PoolBalanceBelowReserve();
     error AmountInZero();
     error AmountOutZero();
     error InsufficientLiquidity();
@@ -146,9 +147,13 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
 
     /// @inheritdoc BaseAggregatorHook
     /// @dev Optimistic-transfer swap: the input is sent from the PoolManager straight to the pool, then the pool sends
-    ///      the output to the PoolManager and checks its invariant. Exact-in measures the input that actually arrived
-    ///      (fee-on-transfer) before pricing. Exact-out does not support fee-on-transfer input (the pool's `K` check
-    ///      reverts) and reverts unless exactly the requested output reaches the PoolManager.
+    ///      the output to the PoolManager and checks its invariant. The PoolManager must already hold the input.
+    ///      Exact-in prices the input as the pool counts it, its balance after the transfer minus its stored reserve,
+    ///      so a fee taken on the transfer (fee-on-transfer) gives a smaller output rather than a revert. Exact-out does
+    ///      not support fee-on-transfer input (the pool's `K` check reverts) and reverts unless exactly the requested
+    ///      output reaches the PoolManager.
+    ///      The hook calls `PoolManager.sync` and `settle` during the swap to pay the output in, which replaces any
+    ///      open sync record. Integrators must complete their own `sync`, transfer and `settle` before calling `swap`.
     function _conductSwap(Currency settleCurrency, Currency takeCurrency, SwapParams calldata params, PoolId poolId)
         internal
         override
@@ -160,21 +165,30 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
         address tokenIn = Currency.unwrap(takeCurrency);
         bool zeroForOne = params.zeroForOne;
 
+        // Close any open sync record before the input transfer runs the input token's code, so that code cannot
+        // `settle` a payment someone else left open (e.g. an earlier hop's) and take the credit.
+        poolManager.sync(settleCurrency);
+
         uint256 amountOut;
         if (params.amountSpecified < 0) {
             amountTake = uint256(-params.amountSpecified);
-            uint256 balanceBefore = takeCurrency.balanceOf(pool);
             poolManager.take(takeCurrency, pool, amountTake);
-            uint256 amountArrived = takeCurrency.balanceOf(pool) - balanceBefore;
-            (, amountOut) = _computeSwap(pool, tokenIn, zeroForOne, true, amountArrived);
+            // Count the input as the pool will in `swap`: balance minus stored reserve. Measuring the balance change
+            // instead overcounts when the transfer itself trades on this pool (tax tokens that sell their accrued tax
+            // on transfer), which moves the reserve before the sold tokens are credited.
+            (uint256 reserve0, uint256 reserve1,) = IVelodromeV2Pool(pool).getReserves();
+            uint256 reserveIn = zeroForOne ? reserve0 : reserve1;
+            uint256 balanceIn = takeCurrency.balanceOf(pool);
+            if (balanceIn < reserveIn) revert PoolBalanceBelowReserve();
+            (, amountOut) = _computeSwap(pool, tokenIn, zeroForOne, true, balanceIn - reserveIn);
         } else {
             (amountTake, amountOut) = _computeSwap(pool, tokenIn, zeroForOne, false, uint256(params.amountSpecified));
             poolManager.take(takeCurrency, pool, amountTake);
         }
 
-        // Sync only after `take`: the input token's transfer runs arbitrary token code that could move the
-        // PoolManager's output balance, so syncing earlier would leave `settle()` crediting against a different
-        // baseline than the snapshot below and strand a hook delta.
+        // Sync again after `take`: the input token's transfer runs arbitrary token code that could move the
+        // PoolManager's output balance, so the earlier baseline could differ from the snapshot below and strand a
+        // hook delta.
         poolManager.sync(settleCurrency);
         uint256 balanceSettleBefore = settleCurrency.balanceOf(address(poolManager));
         IVelodromeV2Pool(pool).swap(zeroForOne ? 0 : amountOut, zeroForOne ? amountOut : 0, address(poolManager), "");
