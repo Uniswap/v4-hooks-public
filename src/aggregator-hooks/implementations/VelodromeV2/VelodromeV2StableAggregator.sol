@@ -187,8 +187,11 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
     /// @notice Whether the pool's `swap` accepts `amountIn` for the exact output encoded in `s`
     /// @dev Mirrors Velodrome V2 `Pool.swap`: the fee `floor(amountIn * fee / 10_000)` leaves the pool before its check
     ///      `_k(balance0, balance1) >= _k(reserve0, reserve1)`, with each balance 1e18-normalized (rounded down). Any
-    ///      overflow counts as "does not fill", since the pool's own checked math would revert there too. Assumes the
-    ///      pool holds no unsynced balance; any it does hold only adds to the input it sees.
+    ///      overflow counts as "does not fill", since the pool's own checked math would revert there too. Evaluated on
+    ///      the stored reserves. An unsynced balance in the pool also enters the pool's check: it only adds to the
+    ///      balances, so it never turns a fill into a shortfall, but an extremely large one (on the order of 1e10
+    ///      whole tokens unsynced in a balanced pool) can overflow the pool's checked invariant, so the swap reverts
+    ///      in the pool while this check passes. The pool rejects every swap in that state until a `skim` or `sync`.
     function _exactOutFills(ExactOutState memory s, uint256 amountIn) internal pure returns (bool) {
         if (amountIn > MAX_TAKE_AMOUNT) return false;
         (bool ok, uint256 balanceIn) = Math.tryAdd(s.reserveIn, amountIn - (amountIn * s.fee) / FEE_DENOMINATOR);

@@ -639,17 +639,30 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
     }
 
     /// @dev Exact-in counts input as the pool does, so an unsynced balance already sitting in the pool goes to the
-    ///      swapper, as it does through Aerodrome's router (the pool's `K` check counts it either way).
+    ///      swapper, as it does through Aerodrome's router (the pool's `K` check counts it either way). The quote
+    ///      prices it too, so quote and swap agree.
     function test_exactIn_unsyncedInputBalance_countedAsInput() public {
         bool zeroForOne = true;
         uint256 amountIn = 1_000 ether;
         uint256 excess = 10 ether;
         token0.mint(pool, excess);
         uint256 expected = IVelodromeV2Pool(pool).getAmountOut(amountIn + excess, address(token0));
+        assertEq(hook.quote(zeroForOne, -int256(amountIn), poolId), expected, "quote");
 
         (uint256 paid, uint256 received) = _swap(poolKey, zeroForOne, -int256(amountIn));
         assertEq(paid, amountIn);
         assertEq(received, expected);
+    }
+
+    /// @dev A pool whose input-token balance has fallen below its stored reserve (only possible through token code
+    ///      moving the pool's balance) by more than the input cannot count an input; quote and swap both revert
+    ///      `PoolBalanceBelowReserve`. (A smaller shortfall is covered by the swap's own transfer, which then fills on
+    ///      what the pool counts.)
+    function test_exactIn_balanceBelowReserve_revertsInQuoteAndSwap() public {
+        token0.burn(pool, 2_000);
+        vm.expectRevert(Agg.PoolBalanceBelowReserve.selector);
+        hook.quote(true, -int256(1_000), poolId);
+        _swapRevertsWith(poolKey, true, -int256(1_000), abi.encodeWithSelector(Agg.PoolBalanceBelowReserve.selector));
     }
 
     /// @dev The output token's transfer into the PoolManager re-syncs it, so `settle()` would credit nothing while the

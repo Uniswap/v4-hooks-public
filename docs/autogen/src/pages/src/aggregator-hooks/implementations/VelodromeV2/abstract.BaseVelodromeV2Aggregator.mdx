@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c9870652ffaf6ef410b6c530bd6830e1ac50c75d/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/5c5da25151ad79cc95b0ff1bcef38e82c951933b/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -165,7 +165,9 @@ Returns the raw quote from the underlying liquidity source without protocol fees
 <i>
 
 Prices through `_computeSwap`, the same helper the swap path uses, so a quote is only returned for a
-swap that would fully fill, on standard tokens. Token transfer behaviour the quote cannot see:
+swap that would fully fill, on standard tokens. Exact-in prices the input as the swap counts it: the
+specified amount plus any input-token balance already sitting unsynced in the pool (`_pendingInput`), which
+the pool credits to the swap. Token transfer behaviour the quote cannot see:
 - fee-on-transfer input: exact-in fills for less than quoted (the pool receives less than the nominal
 input), which a router minimum-output check bounds; exact-out is unsupported (see `_conductSwap`).
 - fee-on-transfer or rebasing-down output: the output reaching the PoolManager falls short of what the pool
@@ -497,6 +499,37 @@ function _grossUpForFee(uint256 netIn, uint256 fee) internal pure returns (uint2
 | ---- | ---- | ----------- |
 | netIn | `uint256` |  |
 | fee | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_pendinginput-address-address-bool"></a>
+
+### _pendingInput
+
+The input-token balance the pool will count as input in its next `swap`: balance minus stored reserve
+
+<i>
+
+Includes any balance sent to the pool without a `sync`, which the pool credits to whoever swaps next (and
+which anyone could otherwise `skim`). Reverts `PoolBalanceBelowReserve` if the balance is below the reserve.
+
+</i>
+
+```solidity
+function _pendingInput(address pool, address tokenIn, bool zeroForOne) internal view returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| tokenIn | `address` |  |
+| zeroForOne | `bool` |  |
 
 **Returns**
 

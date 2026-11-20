@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage s
 
 # VelodromeV2StableAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c9870652ffaf6ef410b6c530bd6830e1ac50c75d/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/5c5da25151ad79cc95b0ff1bcef38e82c951933b/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
 
 **Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
 
@@ -349,8 +349,11 @@ Whether the pool's `swap` accepts `amountIn` for the exact output encoded in `s`
 
 Mirrors Velodrome V2 `Pool.swap`: the fee `floor(amountIn * fee / 10_000)` leaves the pool before its check
 `_k(balance0, balance1) >= _k(reserve0, reserve1)`, with each balance 1e18-normalized (rounded down). Any
-overflow counts as "does not fill", since the pool's own checked math would revert there too. Assumes the
-pool holds no unsynced balance; any it does hold only adds to the input it sees.
+overflow counts as "does not fill", since the pool's own checked math would revert there too. Evaluated on
+the stored reserves. An unsynced balance in the pool also enters the pool's check: it only adds to the
+balances, so it never turns a fill into a shortfall, but an extremely large one (on the order of 1e10
+whole tokens unsynced in a balanced pool) can overflow the pool's checked invariant, so the swap reverts
+in the pool while this check passes. The pool rejects every swap in that state until a `skim` or `sync`.
 
 </i>
 

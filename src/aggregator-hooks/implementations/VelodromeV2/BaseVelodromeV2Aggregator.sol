@@ -88,7 +88,9 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @param poolId The pool ID
     /// @return amountUnspecified The raw unspecified amount before protocol fee adjustment
     /// @dev Prices through `_computeSwap`, the same helper the swap path uses, so a quote is only returned for a
-    ///      swap that would fully fill, on standard tokens. Token transfer behaviour the quote cannot see:
+    ///      swap that would fully fill, on standard tokens. Exact-in prices the input as the swap counts it: the
+    ///      specified amount plus any input-token balance already sitting unsynced in the pool (`_pendingInput`), which
+    ///      the pool credits to the swap. Token transfer behaviour the quote cannot see:
     ///      - fee-on-transfer input: exact-in fills for less than quoted (the pool receives less than the nominal
     ///        input), which a router minimum-output check bounds; exact-out is unsupported (see `_conductSwap`).
     ///      - fee-on-transfer or rebasing-down output: the output reaching the PoolManager falls short of what the pool
@@ -101,10 +103,15 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
         returns (uint256 amountUnspecified)
     {
         address pool = _externalPool(poolId);
+        address tokenIn = _tokenIn(pool, zeroToOne);
         bool exactInput = amountSpecified < 0;
         uint256 amount = exactInput ? uint256(-amountSpecified) : uint256(amountSpecified);
-        (uint256 amountIn, uint256 amountOut) =
-            _computeSwap(pool, _tokenIn(pool, zeroToOne), zeroToOne, exactInput, amount);
+        if (exactInput) {
+            (bool ok, uint256 counted) = Math.tryAdd(amount, _pendingInput(pool, tokenIn, zeroToOne));
+            if (!ok) revert InsufficientLiquidity();
+            amount = counted;
+        }
+        (uint256 amountIn, uint256 amountOut) = _computeSwap(pool, tokenIn, zeroToOne, exactInput, amount);
         amountUnspecified = exactInput ? amountOut : amountIn;
     }
 
@@ -185,10 +192,7 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
             // Count the input as the pool will in `swap`: balance minus stored reserve. Measuring the balance change
             // instead overcounts when the transfer itself trades on this pool (tax tokens that sell their accrued tax
             // on transfer), which moves the reserve before the sold tokens are credited.
-            (uint256 reserveIn,) = _reservesInOut(pool, zeroForOne);
-            uint256 balanceIn = takeCurrency.balanceOf(pool);
-            if (balanceIn < reserveIn) revert PoolBalanceBelowReserve();
-            (, amountOut) = _computeSwap(pool, tokenIn, zeroForOne, true, balanceIn - reserveIn);
+            (, amountOut) = _computeSwap(pool, tokenIn, zeroForOne, true, _pendingInput(pool, tokenIn, zeroForOne));
         } else {
             (amountTake, amountOut) = _computeSwap(pool, tokenIn, zeroForOne, false, uint256(params.amountSpecified));
             poolManager.take(takeCurrency, pool, amountTake);
@@ -333,6 +337,16 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     ///      `amountIn > (netIn - 1) * 10_000 / (10_000 - fee)`. `netIn` is at least 1 here.
     function _grossUpForFee(uint256 netIn, uint256 fee) internal pure returns (uint256) {
         return Math.mulDiv(netIn - 1, FEE_DENOMINATOR, FEE_DENOMINATOR - fee) + 1;
+    }
+
+    /// @notice The input-token balance the pool will count as input in its next `swap`: balance minus stored reserve
+    /// @dev Includes any balance sent to the pool without a `sync`, which the pool credits to whoever swaps next (and
+    ///      which anyone could otherwise `skim`). Reverts `PoolBalanceBelowReserve` if the balance is below the reserve.
+    function _pendingInput(address pool, address tokenIn, bool zeroForOne) internal view returns (uint256) {
+        (uint256 reserveIn,) = _reservesInOut(pool, zeroForOne);
+        uint256 balanceIn = Currency.wrap(tokenIn).balanceOf(pool);
+        if (balanceIn < reserveIn) revert PoolBalanceBelowReserve();
+        return balanceIn - reserveIn;
     }
 
     /// @notice The pool's stored reserves, oriented input-first
