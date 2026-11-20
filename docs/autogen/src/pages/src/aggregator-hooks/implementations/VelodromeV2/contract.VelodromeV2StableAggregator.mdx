@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage s
 
 # VelodromeV2StableAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d2aae0440746504a8ea8db7018234f60ed77d50d/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c9870652ffaf6ef410b6c530bd6830e1ac50c75d/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
 
 **Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
 
@@ -314,8 +314,10 @@ Smallest gross input in `[1, MAX_TAKE_AMOUNT]` that `_exactOutFills` accepts, se
 
 <i>
 
-`_exactOutFills` is monotone in the input (more input never lowers the post-swap invariant), so a bracket
-plus bisection finds the minimum exactly. The candidate is usually it already, which costs two checks.
+More input never lowers the post-swap invariant, so `_exactOutFills` is monotone in the input up to the
+point where evaluating the invariant overflows (it then counts as not filling, and stays so for every
+larger input). The candidate sits at the curve's root, below that point, so a bracket plus bisection from
+it finds the minimum exactly. The candidate is usually it already, which costs two checks.
 Reverts `ExactOutputUnfillable` if no input up to `MAX_TAKE_AMOUNT` fills.
 
 </i>

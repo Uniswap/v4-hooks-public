@@ -153,8 +153,10 @@ contract VelodromeV2StableAggregator is BaseVelodromeV2Aggregator {
     }
 
     /// @notice Smallest gross input in `[1, MAX_TAKE_AMOUNT]` that `_exactOutFills` accepts, searching from `candidate`
-    /// @dev `_exactOutFills` is monotone in the input (more input never lowers the post-swap invariant), so a bracket
-    ///      plus bisection finds the minimum exactly. The candidate is usually it already, which costs two checks.
+    /// @dev More input never lowers the post-swap invariant, so `_exactOutFills` is monotone in the input up to the
+    ///      point where evaluating the invariant overflows (it then counts as not filling, and stays so for every
+    ///      larger input). The candidate sits at the curve's root, below that point, so a bracket plus bisection from
+    ///      it finds the minimum exactly. The candidate is usually it already, which costs two checks.
     ///      Reverts `ExactOutputUnfillable` if no input up to `MAX_TAKE_AMOUNT` fills.
     function _smallestFillingInput(ExactOutState memory s, uint256 candidate) internal pure returns (uint256) {
         // An input of zero never fills (the pool requires a non-zero input), so `below` starts there.

@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d2aae0440746504a8ea8db7018234f60ed77d50d/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c9870652ffaf6ef410b6c530bd6830e1ac50c75d/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -165,10 +165,12 @@ Returns the raw quote from the underlying liquidity source without protocol fees
 <i>
 
 Prices through `_computeSwap`, the same helper the swap path uses, so a quote is only returned for a
-swap that would fully fill. Does not account for fee-on-transfer input tokens: for such tokens the actual
-output is lower than quoted because the pool receives less than the nominal input amount. Integrators
-that pass the quoted value as a router minimum-output check will see the swap revert on shortfall; no
-funds are lost.
+swap that would fully fill, on standard tokens. Token transfer behaviour the quote cannot see:
+- fee-on-transfer input: exact-in fills for less than quoted (the pool receives less than the nominal
+input), which a router minimum-output check bounds; exact-out is unsupported (see `_conductSwap`).
+- fee-on-transfer or rebasing-down output: the output reaching the PoolManager falls short of what the pool
+sent, so both exact-in and exact-out swaps revert `UnexpectedSwapOutputDelta`.
+In every case the swap reverts or is bounded by the trader's limits; no funds are lost.
 
 </i>
 
@@ -228,7 +230,8 @@ Optimistic-transfer swap: the input is sent from the PoolManager straight to the
 the output to the PoolManager and checks its invariant. The PoolManager must already hold the input.
 Exact-in prices the input as the pool counts it, its balance after the transfer minus its stored reserve,
 so a fee taken on the transfer (fee-on-transfer) gives a smaller output rather than a revert. Exact-out does
-not support fee-on-transfer input (the pool's `K` check reverts).
+not support fee-on-transfer input: the pool receives less than the priced input and its `K` check reverts,
+unless the pool happens to hold an unsynced balance of the input token that covers the transfer fee.
 The output is checked against what the pool was asked to pay: exact-in reverts unless at least `amountOut`
 reaches the PoolManager, exact-out unless exactly the requested amount does. Input-token code runs inside
 the pool's `swap` (its fee transfer) after the output has landed in the PoolManager, and could otherwise
@@ -274,10 +277,12 @@ Prices a swap on `pool`; the single source of truth shared by the quote and swap
 Enforces the full-fill invariants for both swap types, so a quote never prices a partial fill: the factory
 must not be paused; exact-in must produce a non-zero output below the output reserve, priced by the pool's
 own `getAmountOut`; exact-out must be below the output reserve and the returned input must fill it (see
-`_exactOutputInput`). Exact-in relies on the pool's `K` check accepting what `getAmountOut` prices. That
-holds except in stable dust pools with extreme imbalance (hundreds of times or more, under one token on the
-smaller side) and a 6- or 8-decimal input, where the pool's solver can overstate the output by one
-1e18-normalized unit; the swap then reverts with the pool's `K()` instead of filling.
+`_exactOutputInput`); input and output must both fit what the PoolManager can take and settle
+(`MAX_TAKE_AMOUNT`); and the pool's invariant on the post-swap balances must not overflow. Exact-in relies
+on the pool's `K` check accepting what `getAmountOut` prices. That holds except in stable dust pools with
+extreme imbalance (hundreds of times or more, under one token on the smaller side) and an input token below
+18 decimals, where the pool's solver can overstate the output by one 1e18-normalized unit; the swap then
+reverts with the pool's `K()` instead of filling.
 
 </i>
 

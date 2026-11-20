@@ -5,7 +5,7 @@ description: "Singleton hook aggregating liquidity from Velodrome V2–lineage v
 
 # VelodromeV2VolatileAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d2aae0440746504a8ea8db7018234f60ed77d50d/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c9870652ffaf6ef410b6c530bd6830e1ac50c75d/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
 
 **Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
 
@@ -37,14 +37,6 @@ The only PoolKey tickSpacing accepted by this hook
 
 ```solidity
 int24 public constant TICK_SPACING = 1;
-```
-
-### MAX_EXACT_OUT_CORRECTIONS
-
-Maximum number of upward corrections applied to an exact-output input before giving up
-
-```solidity
-uint256 internal constant MAX_EXACT_OUT_CORRECTIONS = 8;
 ```
 
 ## Functions
@@ -107,9 +99,7 @@ Input the pool must receive to release exactly `amountOut` on the concrete hook'
 <i>
 
 Smallest post-fee input satisfying `x*y`, `ceil(amountOut * reserveIn / (reserveOut - amountOut))`, grossed
-up for the fee and confirmed against the pool's own `getAmountOut`. For `x*y` that confirmation is the same
-condition as the pool's `K` check, so the closed form already passes it; the one-wei correction step only
-guards that assumption.
+up for the fee and confirmed once against the pool's own `getAmountOut` (see `_confirmFullFill`).
 
 </i>
 
@@ -223,12 +213,16 @@ function _postSwapInvariantFits(
 
 ### _confirmFullFill
 
-Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`, bumping it if short
+Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`
 
 <i>
 
-The bounded, doubling bump (1, 2, 4, ... wei) absorbs any off-by-one. Reverts rather than return a partial
-fill.
+For `x*y` the grossed-up closed form always passes whenever `getAmountOut` returns: with `n` the post-fee
+input, the pool returns `floor(n * reserveOut / (reserveIn + n))`, which is at least `amountOut` exactly
+when `n * (reserveOut - amountOut) >= amountOut * reserveIn`, and the gross-up guarantees that. This is not
+the pool's `K` check: `getAmountOut` can revert where `K` would not, because its intermediate
+`n * reserveOut` overflows. Then no larger input succeeds either, so the trade is reported unfillable rather
+than bumped.
 
 </i>
 

@@ -7,7 +7,10 @@ interface IVelodromeV2PoolFactory {
     function getPool(address tokenA, address tokenB, bool stable) external view returns (address);
 
     /// @notice Swap fee for `pool` in basis points (custom per-pool override, else the stable/volatile default)
-    /// @dev Mutable by the factory's fee manager; capped at `MAX_FEE` (300 = 3%) by the factory
+    /// @dev Mutable by the factory's fee manager. The cap is set by the deployed factory, not by this interface:
+    ///      Aerodrome caps at 300 (3%), Velodrome on Optimism at 100, and the Velodrome Superchain factory returns a
+    ///      configured fee module's answer up to 1,000 before falling back to the default fee. The hooks require the
+    ///      fee to stay below 10,000 (100%).
     function getFee(address pool, bool stable) external view returns (uint256);
 
     /// @notice When true, every pool created by this factory rejects swaps

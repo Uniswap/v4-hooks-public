@@ -88,10 +88,12 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @param poolId The pool ID
     /// @return amountUnspecified The raw unspecified amount before protocol fee adjustment
     /// @dev Prices through `_computeSwap`, the same helper the swap path uses, so a quote is only returned for a
-    ///      swap that would fully fill. Does not account for fee-on-transfer input tokens: for such tokens the actual
-    ///      output is lower than quoted because the pool receives less than the nominal input amount. Integrators
-    ///      that pass the quoted value as a router minimum-output check will see the swap revert on shortfall; no
-    ///      funds are lost.
+    ///      swap that would fully fill, on standard tokens. Token transfer behaviour the quote cannot see:
+    ///      - fee-on-transfer input: exact-in fills for less than quoted (the pool receives less than the nominal
+    ///        input), which a router minimum-output check bounds; exact-out is unsupported (see `_conductSwap`).
+    ///      - fee-on-transfer or rebasing-down output: the output reaching the PoolManager falls short of what the pool
+    ///        sent, so both exact-in and exact-out swaps revert `UnexpectedSwapOutputDelta`.
+    ///      In every case the swap reverts or is bounded by the trader's limits; no funds are lost.
     function _rawQuote(bool zeroToOne, int256 amountSpecified, PoolId poolId)
         internal
         view
@@ -118,8 +120,9 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
         address pool = IVelodromeV2PoolFactory(factory).getPool(token0, token1, stable);
         if (pool == address(0)) revert ExternalPoolNotFound();
 
-        // Defensive programming for untrustable factory: the pool must be of this hook's curve type, in V4 token
-        // order, and read its fee and pause flag from the same factory this hook reads them from.
+        // Guards against a misconfigured factory, not a malicious one (these only compare what the returned contract
+        // reports about itself): the pool must be of this hook's curve type, in V4 token order, and read its fee and
+        // pause flag from the same factory this hook reads them from.
         IVelodromeV2Pool externalPool = IVelodromeV2Pool(pool);
         if (
             externalPool.stable() != stable || externalPool.token0() != token0 || externalPool.token1() != token1
@@ -151,7 +154,8 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     ///      the output to the PoolManager and checks its invariant. The PoolManager must already hold the input.
     ///      Exact-in prices the input as the pool counts it, its balance after the transfer minus its stored reserve,
     ///      so a fee taken on the transfer (fee-on-transfer) gives a smaller output rather than a revert. Exact-out does
-    ///      not support fee-on-transfer input (the pool's `K` check reverts).
+    ///      not support fee-on-transfer input: the pool receives less than the priced input and its `K` check reverts,
+    ///      unless the pool happens to hold an unsynced balance of the input token that covers the transfer fee.
     ///      The output is checked against what the pool was asked to pay: exact-in reverts unless at least `amountOut`
     ///      reaches the PoolManager, exact-out unless exactly the requested amount does. Input-token code runs inside
     ///      the pool's `swap` (its fee transfer) after the output has landed in the PoolManager, and could otherwise
@@ -220,10 +224,12 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @dev Enforces the full-fill invariants for both swap types, so a quote never prices a partial fill: the factory
     ///      must not be paused; exact-in must produce a non-zero output below the output reserve, priced by the pool's
     ///      own `getAmountOut`; exact-out must be below the output reserve and the returned input must fill it (see
-    ///      `_exactOutputInput`). Exact-in relies on the pool's `K` check accepting what `getAmountOut` prices. That
-    ///      holds except in stable dust pools with extreme imbalance (hundreds of times or more, under one token on the
-    ///      smaller side) and a 6- or 8-decimal input, where the pool's solver can overstate the output by one
-    ///      1e18-normalized unit; the swap then reverts with the pool's `K()` instead of filling.
+    ///      `_exactOutputInput`); input and output must both fit what the PoolManager can take and settle
+    ///      (`MAX_TAKE_AMOUNT`); and the pool's invariant on the post-swap balances must not overflow. Exact-in relies
+    ///      on the pool's `K` check accepting what `getAmountOut` prices. That holds except in stable dust pools with
+    ///      extreme imbalance (hundreds of times or more, under one token on the smaller side) and an input token below
+    ///      18 decimals, where the pool's solver can overstate the output by one 1e18-normalized unit; the swap then
+    ///      reverts with the pool's `K()` instead of filling.
     function _computeSwap(address pool, address tokenIn, bool zeroForOne, bool exactInput, uint256 amount)
         internal
         view
@@ -240,10 +246,14 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
             amountOut = IVelodromeV2Pool(pool).getAmountOut(amountIn, tokenIn);
             if (amountOut == 0) revert AmountOutZero();
             if (amountOut >= reserveOut) revert InsufficientLiquidity();
+            // The PoolManager settles the output as an int128 delta; a larger output could be quoted but never paid.
+            if (amountOut > MAX_TAKE_AMOUNT) revert InsufficientLiquidity();
         } else {
             amountOut = amount;
             if (amountOut == 0) revert AmountOutZero();
             if (amountOut >= reserveOut) revert InsufficientLiquidity();
+            // The PoolManager settles the output as an int128 delta; a larger output could be quoted but never paid.
+            if (amountOut > MAX_TAKE_AMOUNT) revert ExactOutputUnfillable();
 
             amountIn = _exactOutputInput(pool, tokenIn, zeroForOne, reserveIn, reserveOut, amountOut);
             // A near-total drain of a lopsided pool can need more input than the PoolManager can `take`; revert here

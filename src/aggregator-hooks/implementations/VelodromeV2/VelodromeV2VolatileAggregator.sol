@@ -19,9 +19,6 @@ contract VelodromeV2VolatileAggregator is BaseVelodromeV2Aggregator {
     /// @notice The only PoolKey tickSpacing accepted by this hook
     int24 public constant TICK_SPACING = 1;
 
-    /// @notice Maximum number of upward corrections applied to an exact-output input before giving up
-    uint256 internal constant MAX_EXACT_OUT_CORRECTIONS = 8;
-
     /// @param manager PoolManager
     /// @param poolFactory Velodrome V2 PoolFactory (`getPool(tokenA, tokenB, stable)`)
     /// @param hookVersion Display version string
@@ -39,9 +36,7 @@ contract VelodromeV2VolatileAggregator is BaseVelodromeV2Aggregator {
 
     /// @inheritdoc BaseVelodromeV2Aggregator
     /// @dev Smallest post-fee input satisfying `x*y`, `ceil(amountOut * reserveIn / (reserveOut - amountOut))`, grossed
-    ///      up for the fee and confirmed against the pool's own `getAmountOut`. For `x*y` that confirmation is the same
-    ///      condition as the pool's `K` check, so the closed form already passes it; the one-wei correction step only
-    ///      guards that assumption.
+    ///      up for the fee and confirmed once against the pool's own `getAmountOut` (see `_confirmFullFill`).
     function _exactOutputInput(
         address pool,
         address tokenIn,
@@ -89,23 +84,21 @@ contract VelodromeV2VolatileAggregator is BaseVelodromeV2Aggregator {
         return ok;
     }
 
-    /// @notice Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`, bumping it if short
-    /// @dev The bounded, doubling bump (1, 2, 4, ... wei) absorbs any off-by-one. Reverts rather than return a partial
-    ///      fill.
+    /// @notice Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`
+    /// @dev For `x*y` the grossed-up closed form always passes whenever `getAmountOut` returns: with `n` the post-fee
+    ///      input, the pool returns `floor(n * reserveOut / (reserveIn + n))`, which is at least `amountOut` exactly
+    ///      when `n * (reserveOut - amountOut) >= amountOut * reserveIn`, and the gross-up guarantees that. This is not
+    ///      the pool's `K` check: `getAmountOut` can revert where `K` would not, because its intermediate
+    ///      `n * reserveOut` overflows. Then no larger input succeeds either, so the trade is reported unfillable rather
+    ///      than bumped.
     function _confirmFullFill(address pool, address tokenIn, uint256 amountIn, uint256 amountOut)
         private
         view
         returns (uint256)
     {
-        uint256 step = 1;
-        for (uint256 i; i < MAX_EXACT_OUT_CORRECTIONS; ++i) {
-            // The pool's own quote can revert at extreme inputs (its math overflows); treat that as short.
-            try IVelodromeV2Pool(pool).getAmountOut(amountIn, tokenIn) returns (uint256 out) {
-                if (out >= amountOut) return amountIn;
-            } catch {}
-            amountIn += step;
-            step <<= 1;
-        }
+        try IVelodromeV2Pool(pool).getAmountOut(amountIn, tokenIn) returns (uint256 out) {
+            if (out >= amountOut) return amountIn;
+        } catch {}
         revert ExactOutputUnfillable();
     }
 }

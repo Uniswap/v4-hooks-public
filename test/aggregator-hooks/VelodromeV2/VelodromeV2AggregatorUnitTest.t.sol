@@ -814,6 +814,26 @@ contract VelodromeV2VolatileAggregatorUnitTest is VelodromeV2AggregatorUnitTest 
         vm.expectRevert(Agg.ExactOutputUnfillable.selector);
         hook.quote(true, int256(rOut - 1), key.toId());
     }
+
+    /// @dev N-06: OZ's example. 1,000 tokens of 18 decimals against 1,000 tokens of 36 decimals: an exact-output of
+    ///      2^127 units of the 36-decimal token priced at ~205.64 tokens in, but the PoolManager cannot settle an output
+    ///      above int128.max, so the swap could never execute. Exact-out now reverts `ExactOutputUnfillable`, and an
+    ///      exact-in whose output would exceed it reverts `InsufficientLiquidity`, in the quote as in the swap.
+    function test_outputAboveTakeLimit_rejected() public {
+        (MockERC20 t0, MockERC20 t1) = _sortedTokens(18, 36);
+        address p = _deployRealPool(address(t0), address(t1), false);
+        _seed(p, 1_000 * 10 ** t0.decimals(), 1_000 * 10 ** t1.decimals());
+        PoolKey memory key = _poolKey(address(t0), address(t1));
+        poolManager.initialize(key, SQRT_PRICE_1_1);
+        bool zeroForOne = t1.decimals() == 36;
+
+        vm.expectRevert(Agg.ExactOutputUnfillable.selector);
+        hook.quote(zeroForOne, int256(uint256(2 ** 127)), key.toId());
+
+        // Selling 500 of the 18-decimal token buys ~333 of the 36-decimal one: ~3.3e38 units, above int128.max.
+        vm.expectRevert(Agg.InsufficientLiquidity.selector);
+        hook.quote(zeroForOne, -int256(500e18), key.toId());
+    }
 }
 
 /// @notice Stable (`x^3y+y^3x`) hook on a 6/18-decimal pair, exercising decimal normalization
