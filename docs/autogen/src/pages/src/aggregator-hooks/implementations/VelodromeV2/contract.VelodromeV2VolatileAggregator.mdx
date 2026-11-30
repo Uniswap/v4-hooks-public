@@ -1,0 +1,250 @@
+---
+title: "VelodromeV2VolatileAggregator"
+description: "Singleton hook aggregating liquidity from Velodrome V2–lineage volatile (`x*y`, \"vAMM\") pools, e.g. Aerodrome's classic volatile pools on Base, resolved via `factory.getPool(tokenA, tokenB, false)`"
+---
+
+# VelodromeV2VolatileAggregator
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c9870652ffaf6ef410b6c530bd6830e1ac50c75d/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol)
+
+**Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
+
+**Title:** VelodromeV2VolatileAggregator
+
+Singleton hook aggregating liquidity from Velodrome V2–lineage volatile (`x*y`, "vAMM") pools, e.g.
+Aerodrome's classic volatile pools on Base, resolved via `factory.getPool(tokenA, tokenB, false)`
+
+<i>
+
+Exact-output inputs come from inverting `x*y` in closed form, confirmed against the pool's own
+`getAmountOut`.
+
+</i>
+
+## Constants
+
+### STABLE
+
+Curve type served by this hook (volatile `x*y`)
+
+```solidity
+bool public constant STABLE = false;
+```
+
+### TICK_SPACING
+
+The only PoolKey tickSpacing accepted by this hook
+
+```solidity
+int24 public constant TICK_SPACING = 1;
+```
+
+## Functions
+
+<a id="constructor-ipoolmanager-address-string"></a>
+
+### constructor
+
+```solidity
+constructor(IPoolManager manager, address poolFactory, string memory hookVersion)
+        BaseVelodromeV2Aggregator(manager, poolFactory, hookVersion);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| manager | `IPoolManager` | PoolManager |
+| poolFactory | `address` | Velodrome V2 PoolFactory (`getPool(tokenA, tokenB, stable)`) |
+| hookVersion | `string` | Display version string |
+
+<a id="_stable"></a>
+
+### _stable
+
+Curve type served by the concrete hook (`true` for stable `x^3y+y^3x`, `false` for volatile `x*y`)
+
+```solidity
+function _stable() internal pure override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_tickspacing"></a>
+
+### _tickSpacing
+
+The only PoolKey tickSpacing accepted by the concrete hook
+
+```solidity
+function _tickSpacing() internal pure override returns (int24);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `int24` |  |
+
+<a id="_exactoutputinput-address-address-bool-uint256-uint256-uint256"></a>
+
+### _exactOutputInput
+
+Input the pool must receive to release exactly `amountOut` on the concrete hook's curve
+
+<i>
+
+Smallest post-fee input satisfying `x*y`, `ceil(amountOut * reserveIn / (reserveOut - amountOut))`, grossed
+up for the fee and confirmed once against the pool's own `getAmountOut` (see `_confirmFullFill`).
+
+</i>
+
+```solidity
+function _exactOutputInput(
+        address pool,
+        address tokenIn,
+        bool,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountOut
+    ) internal view override returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+| tokenIn | `address` | The input token |
+| _ | `bool` | Whether the swap is from token0 to token1 |
+| reserveIn | `uint256` | The input-side reserve (non-zero) |
+| reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
+| amountOut | `uint256` | The exact output (non-zero) |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` | The smallest gross input (fee included) the pool fills `amountOut` for |
+
+<a id="_netinputexceedstake-uint256-uint256-uint256"></a>
+
+### _netInputExceedsTake
+
+Whether `ceil(amountOut * reserveIn / reserveOutAfter)` exceeds `MAX_TAKE_AMOUNT`
+
+<i>
+
+Compares the full 512-bit products `amountOut * reserveIn` and `MAX_TAKE_AMOUNT * reserveOutAfter`, so
+neither the closed form nor the fee gross-up can overflow (and panic) on a trade the PoolManager could not
+take anyway; past this check the net input is at most `MAX_TAKE_AMOUNT`.
+
+</i>
+
+```solidity
+function _netInputExceedsTake(uint256 amountOut, uint256 reserveIn, uint256 reserveOutAfter)
+        internal
+        pure
+        returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountOut | `uint256` |  |
+| reserveIn | `uint256` |  |
+| reserveOutAfter | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_postswapinvariantfits-address-bool-bool-uint256-uint256-uint256-uint256"></a>
+
+### _postSwapInvariantFits
+
+Whether the pool's invariant, evaluated on the balances after the swap, fits in 256 bits
+
+<i>
+
+The pool's `K` check is `balanceIn * balanceOut` on raw balances. Uses the input before the fee deduction
+(an upper bound on the pool's post-fee balance).
+
+</i>
+
+```solidity
+function _postSwapInvariantFits(
+        address,
+        bool,
+        bool,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountIn,
+        uint256 amountOut
+    ) internal pure override returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `address` | The external pool |
+| _ | `bool` | Whether the swap is from token0 to token1 |
+| _ | `bool` | Whether the swap is exact-input |
+| reserveIn | `uint256` | The input-side reserve |
+| reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
+| amountIn | `uint256` | The input the pool receives |
+| amountOut | `uint256` | The output the pool releases |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_confirmfullfill-address-address-uint256-uint256"></a>
+
+### _confirmFullFill
+
+Confirms against the pool's own pricing that `amountIn` buys at least `amountOut`
+
+<i>
+
+For `x*y` the grossed-up closed form always passes whenever `getAmountOut` returns: with `n` the post-fee
+input, the pool returns `floor(n * reserveOut / (reserveIn + n))`, which is at least `amountOut` exactly
+when `n * (reserveOut - amountOut) >= amountOut * reserveIn`, and the gross-up guarantees that. This is not
+the pool's `K` check: `getAmountOut` can revert where `K` would not, because its intermediate
+`n * reserveOut` overflows. Then no larger input succeeds either, so the trade is reported unfillable rather
+than bumped.
+
+</i>
+
+```solidity
+function _confirmFullFill(address pool, address tokenIn, uint256 amountIn, uint256 amountOut)
+        private
+        view
+        returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| tokenIn | `address` |  |
+| amountIn | `uint256` |  |
+| amountOut | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+

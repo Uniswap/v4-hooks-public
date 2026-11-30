@@ -19,6 +19,12 @@ import {
     PancakeSwapV3Aggregator
 } from "../src/aggregator-hooks/implementations/PancakeSwapV3/PancakeSwapV3Aggregator.sol";
 import {UniswapV2Aggregator} from "../src/aggregator-hooks/implementations/UniswapV2/UniswapV2Aggregator.sol";
+import {
+    VelodromeV2VolatileAggregator
+} from "../src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2VolatileAggregator.sol";
+import {
+    VelodromeV2StableAggregator
+} from "../src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol";
 import {UniswapXAggregator} from "../src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol";
 import {LitePSMAggregator} from "../src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol";
 
@@ -33,6 +39,8 @@ contract MineAggregatorHookScript is Script {
     uint8 constant ID_TEMPO = 0x71;
     uint8 constant ID_UNISWAP_V3 = 0x03;
     uint8 constant ID_SLIPSTREAM = 0xA1;
+    uint8 constant ID_VELODROME_V2_VOLATILE = 0xA2;
+    uint8 constant ID_VELODROME_V2_STABLE = 0xA3;
     uint8 constant ID_PANCAKE_V3 = 0x93;
     uint8 constant ID_LITEPSM = 0x95;
     uint8 constant ID_UNISWAP_V2 = 0x02;
@@ -61,6 +69,8 @@ contract MineAggregatorHookScript is Script {
         // 0x71 = Tempo (TempoExchange)
         // 0x03 = Uniswap V3
         // 0xA1 = Slipstream
+        // 0xA2 = Velodrome V2 volatile (Aerodrome vAMM)
+        // 0xA3 = Velodrome V2 stable (Aerodrome sAMM)
         // 0x93 = PancakeSwap V3
         // 0x95 = LitePSM
         // 0x02 = Uniswap V2
@@ -84,6 +94,10 @@ contract MineAggregatorHookScript is Script {
             creationCode = type(UniswapV3Aggregator).creationCode;
         } else if (firstByte == ID_SLIPSTREAM) {
             creationCode = type(SlipstreamAggregator).creationCode;
+        } else if (firstByte == ID_VELODROME_V2_VOLATILE) {
+            creationCode = type(VelodromeV2VolatileAggregator).creationCode;
+        } else if (firstByte == ID_VELODROME_V2_STABLE) {
+            creationCode = type(VelodromeV2StableAggregator).creationCode;
         } else if (firstByte == ID_PANCAKE_V3) {
             creationCode = type(PancakeSwapV3Aggregator).creationCode;
         } else if (firstByte == ID_LITEPSM) {

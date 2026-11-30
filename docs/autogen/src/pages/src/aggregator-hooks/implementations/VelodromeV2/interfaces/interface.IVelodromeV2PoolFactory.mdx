@@ -1,0 +1,85 @@
+---
+title: "IVelodromeV2PoolFactory"
+description: "Minimal subset of the Velodrome V2 / Aerodrome `PoolFactory` surface"
+---
+
+# IVelodromeV2PoolFactory
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c9870652ffaf6ef410b6c530bd6830e1ac50c75d/src/aggregator-hooks/implementations/VelodromeV2/interfaces/IVelodromeV2PoolFactory.sol)
+
+Minimal subset of the Velodrome V2 / Aerodrome `PoolFactory` surface
+
+## Functions
+
+<a id="getpool-address-address-bool"></a>
+
+### getPool
+
+Returns the pool for a token pair and curve type, or address(0) if none exists (token order agnostic)
+
+```solidity
+function getPool(address tokenA, address tokenB, bool stable) external view returns (address);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| tokenA | `address` |  |
+| tokenB | `address` |  |
+| stable | `bool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `address` |  |
+
+<a id="getfee-address-bool"></a>
+
+### getFee
+
+Swap fee for `pool` in basis points (custom per-pool override, else the stable/volatile default)
+
+<i>
+
+Mutable by the factory's fee manager. The cap is set by the deployed factory, not by this interface:
+Aerodrome caps at 300 (3%), Velodrome on Optimism at 100, and the Velodrome Superchain factory returns a
+configured fee module's answer up to 1,000 before falling back to the default fee. The hooks require the
+fee to stay below 10,000 (100%).
+
+</i>
+
+```solidity
+function getFee(address pool, bool stable) external view returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| stable | `bool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="ispaused"></a>
+
+### isPaused
+
+When true, every pool created by this factory rejects swaps
+
+```solidity
+function isPaused() external view returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+

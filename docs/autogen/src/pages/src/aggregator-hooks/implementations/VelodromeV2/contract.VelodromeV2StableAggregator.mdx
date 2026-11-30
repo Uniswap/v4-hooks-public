@@ -1,0 +1,621 @@
+---
+title: "VelodromeV2StableAggregator"
+description: "Singleton hook aggregating liquidity from Velodrome V2–lineage stable (`x^3y+y^3x`, \"sAMM\") pools, e.g. Aerodrome's classic stable pools on Base, resolved via `factory.getPool(tokenA, tokenB, true)`"
+---
+
+# VelodromeV2StableAggregator
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d7d29d8e993226c98acb78d2536eb0265767d947/src/aggregator-hooks/implementations/VelodromeV2/VelodromeV2StableAggregator.sol)
+
+**Inherits:** [BaseVelodromeV2Aggregator](/src/aggregator-hooks/implementations/VelodromeV2/abstract.BaseVelodromeV2Aggregator)
+
+**Title:** VelodromeV2StableAggregator
+
+Singleton hook aggregating liquidity from Velodrome V2–lineage stable (`x^3y+y^3x`, "sAMM") pools, e.g.
+Aerodrome's classic stable pools on Base, resolved via `factory.getPool(tokenA, tokenB, true)`
+
+<i>
+
+Exact-output inputs come from inverting the curve locally (see `_stableNetInput`), then settling on the smallest
+input a local copy of the pool's `swap` `K` check accepts (see `_exactOutFills`). Exact-input pricing is the
+pool's own `getAmountOut`, unchanged.
+
+</i>
+
+## Constants
+
+### STABLE
+
+Curve type served by this hook (stable `x^3y+y^3x`)
+
+```solidity
+bool public constant STABLE = true;
+```
+
+### TICK_SPACING
+
+The only PoolKey tickSpacing accepted by this hook
+
+```solidity
+int24 public constant TICK_SPACING = 2;
+```
+
+### MAX_SOLVER_ITERATIONS
+
+Newton iteration cap for the curve inversion (same bound as the pool's own `_get_y`)
+
+```solidity
+uint256 internal constant MAX_SOLVER_ITERATIONS = 255;
+```
+
+## State Variables
+
+### _poolDecimals
+
+Each registered pool's `10 ** decimals` per token, as its `metadata()` reports them: low 128 bits
+token0, high 128 bits token1. The pool sets them once in `initialize` and never changes them.
+
+```solidity
+mapping(address pool => uint256) private _poolDecimals;
+```
+
+## Functions
+
+<a id="constructor-ipoolmanager-address-string"></a>
+
+### constructor
+
+```solidity
+constructor(IPoolManager manager, address poolFactory, string memory hookVersion)
+        BaseVelodromeV2Aggregator(manager, poolFactory, hookVersion);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| manager | `IPoolManager` | PoolManager |
+| poolFactory | `address` | Velodrome V2 PoolFactory (`getPool(tokenA, tokenB, stable)`) |
+| hookVersion | `string` | Display version string |
+
+<a id="_stable"></a>
+
+### _stable
+
+Curve type served by the concrete hook (`true` for stable `x^3y+y^3x`, `false` for volatile `x*y`)
+
+```solidity
+function _stable() internal pure override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_tickspacing"></a>
+
+### _tickSpacing
+
+The only PoolKey tickSpacing accepted by the concrete hook
+
+```solidity
+function _tickSpacing() internal pure override returns (int24);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `int24` |  |
+
+<a id="_onregister-address"></a>
+
+### _onRegister
+
+Called once when a pool is registered, after all registration checks pass
+
+<i>
+
+Caches the pool's decimal scales, which every stable pricing path normalizes with.
+
+</i>
+
+```solidity
+function _onRegister(address pool) internal override;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+
+<a id="_decimals-address-bool"></a>
+
+### _decimals
+
+The pool's cached `10 ** decimals` for the input and output token
+
+```solidity
+function _decimals(address pool, bool zeroForOne) internal view returns (uint256 decIn, uint256 decOut);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| zeroForOne | `bool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| decIn | `uint256` |  |
+| decOut | `uint256` |  |
+
+<a id="_postswapinvariantfits-address-bool-bool-uint256-uint256-uint256-uint256"></a>
+
+### _postSwapInvariantFits
+
+Whether the pool's invariant, evaluated on the balances after the swap, fits in 256 bits
+
+<i>
+
+Exact-output already settles on `_exactOutFills`, which evaluates the pool's check exactly and treats an
+overflow as unfillable. Exact-input prices with the pool's `getAmountOut`, which normalizes the reserve and
+the input separately, while the pool's `K` check normalizes their sum (one unit higher for inputs above 18
+decimals), so check the post-swap invariant here on the summed balance before the fee deduction.
+
+</i>
+
+```solidity
+function _postSwapInvariantFits(
+        address pool,
+        bool zeroForOne,
+        bool exactInput,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountIn,
+        uint256 amountOut
+    ) internal view override returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+| zeroForOne | `bool` | Whether the swap is from token0 to token1 |
+| exactInput | `bool` | Whether the swap is exact-input |
+| reserveIn | `uint256` | The input-side reserve |
+| reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
+| amountIn | `uint256` | The input the pool receives |
+| amountOut | `uint256` | The output the pool releases |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_normalizedinvariantfits-uint256-uint256-uint256-uint256"></a>
+
+### _normalizedInvariantFits
+
+Whether the pool's `_k` on raw balances `(a, b)` with scales `(decA, decB)` evaluates without overflow
+
+```solidity
+function _normalizedInvariantFits(uint256 a, uint256 decA, uint256 b, uint256 decB) internal pure returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| a | `uint256` |  |
+| decA | `uint256` |  |
+| b | `uint256` |  |
+| decB | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_exactoutputinput-address-address-bool-uint256-uint256-uint256"></a>
+
+### _exactOutputInput
+
+Input the pool must receive to release exactly `amountOut` on the concrete hook's curve
+
+<i>
+
+Solves the curve on 1e18-normalized balances for a candidate (`_stableNetInput`, grossed up for the fee),
+then returns the smallest input `_exactOutFills` accepts, searching up or down from the candidate. Checking
+the pool's `K` condition rather than its rounded `getAmountOut` keeps the quote exact in dust and heavily
+imbalanced pools, where `getAmountOut` can price a whole normalized unit below what `K` allows.
+
+</i>
+
+```solidity
+function _exactOutputInput(
+        address pool,
+        address,
+        bool zeroForOne,
+        uint256 reserveIn,
+        uint256 reserveOut,
+        uint256 amountOut
+    ) internal view override returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` | The external pool |
+| _ | `address` | The input token |
+| zeroForOne | `bool` | Whether the swap is from token0 to token1 |
+| reserveIn | `uint256` | The input-side reserve (non-zero) |
+| reserveOut | `uint256` | The output-side reserve (greater than `amountOut`) |
+| amountOut | `uint256` | The exact output (non-zero) |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` | The smallest gross input (fee included) the pool fills `amountOut` for |
+
+<a id="_exactoutstate-address-bool-uint256-uint256-uint256"></a>
+
+### _exactOutState
+
+Builds the exact-output search state from the pool's reserves, cached decimals and live fee
+
+<i>
+
+Reserves large enough to overflow the normalization or the pool's own invariant leave no input that fills
+(the pool's checked `_k` reverts on every swap), so they revert `ExactOutputUnfillable` rather than panic.
+
+</i>
+
+```solidity
+function _exactOutState(address pool, bool zeroForOne, uint256 reserveIn, uint256 reserveOut, uint256 amountOut)
+        internal
+        view
+        returns (ExactOutState memory s, uint256 xBefore);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `address` |  |
+| zeroForOne | `bool` |  |
+| reserveIn | `uint256` |  |
+| reserveOut | `uint256` |  |
+| amountOut | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| s | `ExactOutState` | The search state |
+| xBefore | `uint256` | The input-side reserve, 1e18-normalized |
+
+<a id="_smallestfillinginput-exactoutstate-uint256"></a>
+
+### _smallestFillingInput
+
+Smallest gross input in `[1, MAX_TAKE_AMOUNT]` that `_exactOutFills` accepts, searching from `candidate`
+
+<i>
+
+More input never lowers the post-swap invariant, so `_exactOutFills` is monotone in the input up to the
+point where evaluating the invariant overflows (it then counts as not filling, and stays so for every
+larger input). The candidate sits at the curve's root, below that point, so a bracket plus bisection from
+it finds the minimum exactly. The candidate is usually it already, which costs two checks.
+Reverts `ExactOutputUnfillable` if no input up to `MAX_TAKE_AMOUNT` fills.
+
+</i>
+
+```solidity
+function _smallestFillingInput(ExactOutState memory s, uint256 candidate) internal pure returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| s | `ExactOutState` |  |
+| candidate | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_exactoutfills-exactoutstate-uint256"></a>
+
+### _exactOutFills
+
+Whether the pool's `swap` accepts `amountIn` for the exact output encoded in `s`
+
+<i>
+
+Mirrors Velodrome V2 `Pool.swap`: the fee `floor(amountIn * fee / 10_000)` leaves the pool before its check
+`_k(balance0, balance1) >= _k(reserve0, reserve1)`, with each balance 1e18-normalized (rounded down). Any
+overflow counts as "does not fill", since the pool's own checked math would revert there too. Evaluated on
+the stored reserves. An unsynced balance in the pool also enters the pool's check: it only adds to the
+balances, so it never turns a fill into a shortfall, but an extremely large one (on the order of 1e10
+whole tokens unsynced in a balanced pool) can overflow the pool's checked invariant, so the swap reverts
+in the pool while this check passes. The pool rejects every swap in that state until someone `skim`s the
+excess; a `sync` instead writes it into the reserves, after which the pool's own invariant
+`_k(reserve0, reserve1)` overflows on every swap and a later `skim` has nothing to move.
+
+</i>
+
+```solidity
+function _exactOutFills(ExactOutState memory s, uint256 amountIn) internal pure returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| s | `ExactOutState` |  |
+| amountIn | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_tryf-uint256-uint256"></a>
+
+### _tryF
+
+`_f` returning `(false, 0)` instead of reverting on overflow
+
+```solidity
+function _tryF(uint256 x0, uint256 y) internal pure returns (bool, uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| x0 | `uint256` |  |
+| y | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_stablenetinput-uint256-uint256-uint256-uint256"></a>
+
+### _stableNetInput
+
+Smallest post-fee raw input that keeps the curve at or above `xy` once the output side drops to
+`yAfter`
+
+<i>
+
+The curve is symmetric in x and y, so the input-side balance is solved with the pool's own Newton step
+(`_solveCurve`, a port of `Pool._get_y`) rather than a binary search over `getAmountOut`: each Newton step is
+pure arithmetic, it converges in a handful of iterations, and a binary search would cost ~100+ external
+`getAmountOut` calls (each running its own Newton loop). The result is only a candidate; the caller settles
+the exact input against the pool's `K` condition.
+
+</i>
+
+```solidity
+function _stableNetInput(uint256 xy, uint256 xBefore, uint256 yAfter, uint256 decIn)
+        internal
+        pure
+        returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| xy | `uint256` | The pool invariant `x^3y+y^3x` before the swap, in 1e18-normalized units |
+| xBefore | `uint256` | The input-side reserve, 1e18-normalized |
+| yAfter | `uint256` | The output-side reserve after the swap, 1e18-normalized (rounded down, as the pool's `K` check does) |
+| decIn | `uint256` | 10 ** decimals of the input token |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_solvecurve-uint256-uint256-uint256"></a>
+
+### _solveCurve
+
+Newton solve for the smallest `y` with `_f(x0, y) >= xy`, starting from `y`
+
+<i>
+
+Port of Velodrome V2 `Pool._get_y`, with two deviations. The pool's "close enough" test re-normalizes
+already-normalized values through `_k`, which is a no-op only for 18-decimal tokens; here the same test
+uses `_f` directly. And an upward step is capped at doubling `y`: the curve is convex, so a Newton step
+from far below the root (a large exact-out, where the solve starts at the input reserve) overshoots by
+orders of magnitude and can overflow `_f` on a fill the pool can serve. Bounded to
+`MAX_SOLVER_ITERATIONS`.
+Newton can fail on `_f`'s integer staircase once the output side is nearly drained (the rounded steps cycle
+around the root, or the rounded derivative `_d` is zero), and a capped step can still land where `_f`
+overflows. It then falls back to `_bisectCurve` between the closest points it saw on either side of the
+root. Wherever Newton converges, the result is unchanged, so this never reverts.
+
+</i>
+
+```solidity
+function _solveCurve(uint256 x0, uint256 xy, uint256 y) internal pure returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| x0 | `uint256` |  |
+| xy | `uint256` |  |
+| y | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_bisectcurve-uint256-uint256-uint256-uint256"></a>
+
+### _bisectCurve
+
+Smallest `y` with `_f(x0, y) >= xy`, by bisection between `below` (where `_f &lt; xy`, or 0) and `above`
+(where `_f >= xy`, or 0 when no such point is known yet)
+
+<i>
+
+`_f` is non-decreasing in `y` (each rounded factor is), so the bisection finds the minimal root exactly.
+Without a known upper point, doubles from `below` until it finds one; that ends by `y = 2^128` at the
+latest, where `_f` overflows and so counts as above the root.
+
+</i>
+
+```solidity
+function _bisectCurve(uint256 x0, uint256 xy, uint256 below, uint256 above) internal pure returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| x0 | `uint256` |  |
+| xy | `uint256` |  |
+| below | `uint256` |  |
+| above | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_atorabove-uint256-uint256-uint256"></a>
+
+### _atOrAbove
+
+Whether `_f(x0, y) >= xy`, counting an overflowing `_f` as above (it is, since `xy` is in range)
+
+```solidity
+function _atOrAbove(uint256 x0, uint256 y, uint256 xy) internal pure returns (bool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| x0 | `uint256` |  |
+| y | `uint256` |  |
+| xy | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_f-uint256-uint256"></a>
+
+### _f
+
+Velodrome V2 `Pool._f`: the stable invariant `x0 * y * (x0^2 + y^2)` on 1e18-normalized balances, each
+product scaled down by 1e18 (equal to `Pool._k` once its inputs are normalized)
+
+```solidity
+function _f(uint256 x0, uint256 y) internal pure returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| x0 | `uint256` |  |
+| y | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_tryd-uint256-uint256"></a>
+
+### _tryD
+
+Velodrome V2 `Pool._d`, the derivative of `_f` with respect to `y`, returning `(false, 0)` instead of
+reverting on overflow
+
+```solidity
+function _tryD(uint256 x0, uint256 y) internal pure returns (bool, uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| x0 | `uint256` |  |
+| y | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+| &lt;none&gt; | `uint256` |  |
+
+## Errors
+
+### UnsupportedDecimals
+
+```solidity
+error UnsupportedDecimals();
+```
+
+## Structs
+
+### ExactOutState
+
+What an exact-output search needs from the pool, oriented input-first
+
+```solidity
+struct ExactOutState {
+        uint256 decIn;
+        uint256 reserveIn;
+        uint256 yAfter;
+        uint256 fee;
+        uint256 kBefore;
+    }
+```
+
+**Properties**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| decIn | `uint256` | 10 ** decimals of the input token |
+| reserveIn | `uint256` | The input-side reserve, raw |
+| yAfter | `uint256` | The output-side balance after the swap, 1e18-normalized (rounded down, as the pool's `_k` does) |
+| fee | `uint256` | The pool's live swap fee in basis points |
+| kBefore | `uint256` | The pool's invariant `_k(reserve0, reserve1)` before the swap |
+
