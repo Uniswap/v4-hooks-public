@@ -116,6 +116,10 @@ abstract contract BaseAggregatorHook is
     ///      fee before the hook applies `protocolFeeMultiplier`.
     ///      A call from an account that is not a policy reverts, or returns a fee that the caller chooses. To read the
     ///      protocol fee of a pool, call `V4FeeAdapter.getFee` or `V4FeePolicy.computeFee`, not the hook.
+    ///      The ruleset at the key sees the hook, not the policy, as `msg.sender`. It must not read the policy from
+    ///      `msg.sender`, as V4PairHookRuleset does: that ruleset calls `computeFee` on the hook, which reverts, and then
+    ///      every fee update of the hook's pools reverts. V4AggregatorHookRuleset reads only the key and the hook's
+    ///      `protocolFeeMultiplier`.
     function getProtocolFee(PoolKey calldata key) external view virtual returns (uint24) {
         IV4ProtocolFeeRuleset ruleset = IV4FeePolicyRulesets(msg.sender).rulesets(AGGREGATOR_HOOK_RULESET_KEY);
         if (address(ruleset) == address(0)) return 0;
