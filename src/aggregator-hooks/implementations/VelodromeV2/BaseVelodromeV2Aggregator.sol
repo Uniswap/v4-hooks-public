@@ -325,8 +325,8 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
     /// @dev The pool reads the fee again inside its own `swap`, after the input transfer and the output transfer have
     ///      run token code. The fee is mutable by the factory's fee manager, so if it changes between the two reads
     ///      (only possible from within that token code), the pool applies the new fee: a lowered fee leaves the trader
-    ///      having paid for the earlier one (the difference stays in the pool), a raised fee makes the pool's `K`
-    ///      check revert the swap.
+    ///      having paid for the earlier one (the difference stays in the pool), and a raise that changes the fee the
+    ///      pool deducts (`floor(amountIn * fee / 10_000)`) makes the pool's `K` check revert the swap.
     function _swapFee(address pool) internal view returns (uint256) {
         return IVelodromeV2PoolFactory(factory).getFee(pool, _stable());
     }

@@ -5,7 +5,7 @@ description: "Shared singleton hook logic for Velodrome V2–lineage classic poo
 
 # BaseVelodromeV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/5c5da25151ad79cc95b0ff1bcef38e82c951933b/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/d7d29d8e993226c98acb78d2536eb0265767d947/src/aggregator-hooks/implementations/VelodromeV2/BaseVelodromeV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -454,8 +454,8 @@ The pool's live swap fee in basis points, as read when the hook prices the swap
 The pool reads the fee again inside its own `swap`, after the input transfer and the output transfer have
 run token code. The fee is mutable by the factory's fee manager, so if it changes between the two reads
 (only possible from within that token code), the pool applies the new fee: a lowered fee leaves the trader
-having paid for the earlier one (the difference stays in the pool), a raised fee makes the pool's `K`
-check revert the swap.
+having paid for the earlier one (the difference stays in the pool), and a raise that changes the fee the
+pool deducts (`floor(amountIn * fee / 10_000)`) makes the pool's `K` check revert the swap.
 
 </i>
 
