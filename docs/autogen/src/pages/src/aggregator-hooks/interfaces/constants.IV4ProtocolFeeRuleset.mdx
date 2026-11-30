@@ -1,0 +1,28 @@
+---
+title: "IV4ProtocolFeeRuleset Constants"
+---
+
+# IV4ProtocolFeeRuleset Constants
+
+[Git Source](https://github.com/Uniswap/v4-hooks-internal/blob/3fcee3f60fb05d08932d23810bfe5cee8233449e/src/aggregator-hooks/interfaces/IV4ProtocolFeeRuleset.sol)
+
+## AGGREGATOR_HOOK_RULESET_KEY
+
+<i>
+
+The key at which governance registers the aggregator hook ruleset on V4FeePolicy. An aggregator hook
+forwards `getProtocolFee` to the ruleset at this key, so a later change of the ruleset applies to the hook.
+
+</i>
+
+<i>
+
+Mirrors `AGGREGATOR_HOOK_RULESET_KEY` in Uniswap/protocol-fees at commit 0a41a6e
+(`src/interfaces/IV4AggregatorHookRuleset.sol`).
+
+</i>
+
+```solidity
+address constant AGGREGATOR_HOOK_RULESET_KEY = address(uint160(uint256(keccak256("AGGREGATOR"))));
+```
+

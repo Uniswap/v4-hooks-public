@@ -1,0 +1,45 @@
+---
+title: "IV4ProtocolFeeRuleset"
+description: "A set of rules that gives the protocol fee of a pool. V4FeePolicy calls a ruleset to get the fee of a pool. A hook that declares this interface through ERC165 gives the fee of its own pools."
+---
+
+# IV4ProtocolFeeRuleset
+
+[Git Source](https://github.com/Uniswap/v4-hooks-internal/blob/3fcee3f60fb05d08932d23810bfe5cee8233449e/src/aggregator-hooks/interfaces/IV4ProtocolFeeRuleset.sol)
+
+**Title:** IV4ProtocolFeeRuleset
+
+A set of rules that gives the protocol fee of a pool. V4FeePolicy calls a ruleset to get the fee of a
+pool. A hook that declares this interface through ERC165 gives the fee of its own pools.
+
+<i>
+
+Mirrors `IV4ProtocolFeeRuleset` in Uniswap/protocol-fees at commit 0a41a6e (`src/interfaces/IV4FeePolicy.sol`).
+The ERC165 interface ID must match, so the function signature must not change.
+
+</i>
+
+## Functions
+
+<a id="getprotocolfee-poolkey"></a>
+
+### getProtocolFee
+
+Returns the protocol fee of a pool.
+
+```solidity
+function getProtocolFee(PoolKey calldata key) external view returns (uint24);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` | The key of the pool. |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint24` | The protocol fee, in pips. The lower 12 bits are the fee of a zeroForOne swap, and the upper 12 bits<br/>are the fee of a oneForZero swap. |
+

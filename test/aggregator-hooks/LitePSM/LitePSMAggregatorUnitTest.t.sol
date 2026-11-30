@@ -17,6 +17,12 @@ import {IAggregatorHook} from "../../../src/aggregator-hooks/interfaces/IAggrega
 import {LitePSMAggregator} from "../../../src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol";
 import {ILitePSM} from "../../../src/aggregator-hooks/implementations/LitePSM/interfaces/ILitePSM.sol";
 import {MockLitePSM} from "./mocks/MockLitePSM.sol";
+import {MockV4FeePolicy, MockAggregatorHookRuleset} from "../mocks/MockV4FeePolicy.sol";
+import {
+    AGGREGATOR_HOOK_RULESET_KEY,
+    IV4ProtocolFeeRuleset
+} from "../../../src/aggregator-hooks/interfaces/IV4ProtocolFeeRuleset.sol";
+import {ERC165Checker} from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
 
 contract LitePSMAggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
@@ -461,4 +467,18 @@ contract LitePSMAggregatorUnitTest is Test {
     }
 
     receive() external payable {}
+
+    // ── Protocol fee ruleset ───────────────────────────────────────────────────
+
+    function test_getProtocolFee_zeroEvenWithAggregatorRuleset() public {
+        MockV4FeePolicy policy = new MockV4FeePolicy();
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, new MockAggregatorHookRuleset(250));
+        policy.setDefaultFee(100);
+
+        assertTrue(ERC165Checker.supportsInterface(address(hook), type(IV4ProtocolFeeRuleset).interfaceId));
+        vm.prank(address(policy));
+        assertEq(hook.getProtocolFee(poolKey), 0);
+        // The policy reads the fee from the hook, so neither the aggregator ruleset nor the default fee applies.
+        assertEq(policy.computeFee(poolKey), 0);
+    }
 }

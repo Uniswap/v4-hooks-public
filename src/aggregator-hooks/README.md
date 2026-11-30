@@ -40,6 +40,20 @@ First-byte ID table:
 | 02  | Uniswap V2         |
 | 58  | UniswapX (Dutch)   |
 
+## Protocol Fees
+
+Each swap takes the pool's protocol fee from `PoolManager` slot0, multiplies it by `protocolFeeMultiplier` (25), and sends the result to the token jar.
+
+`BaseAggregatorHook` gives the protocol fee of its pools to `V4FeePolicy` (Uniswap/protocol-fees):
+
+- It declares `IV4ProtocolFeeRuleset` through ERC165 (`supportsInterface`). When the policy has no ruleset for the hook address, the policy then reads the fee from the hook's `getProtocolFee`.
+- `getProtocolFee` forwards to the ruleset that the calling policy has at `AGGREGATOR_HOOK_RULESET_KEY` (`V4AggregatorHookRuleset`), so a later change of that ruleset applies to the hook without an assignment per hook. It returns zero if the policy has no ruleset at the key.
+- A ruleset that governance sets for the hook address takes precedence over the hook's own fee.
+
+`LitePSMAggregator` overrides `getProtocolFee` to return zero: LitePSM pools have no protocol fee.
+
+`IV4ProtocolFeeRuleset` and `AGGREGATOR_HOOK_RULESET_KEY` are copied from protocol-fees into `interfaces/IV4ProtocolFeeRuleset.sol`, since the `lib/protocol-fees` version does not have them. The interface ID must match the one the policy checks.
+
 ## Supported Protocols
 
 ### Curve Finance
