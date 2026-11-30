@@ -33,6 +33,8 @@ First-byte ID table:
 | 71  | TempoExchange      |
 | 03  | Uniswap V3         |
 | A1  | Slipstream         |
+| A2  | Velodrome V2 vAMM  |
+| A3  | Velodrome V2 sAMM  |
 | 93  | Pancakeswap V3     |
 | 95  | LitePSM            |
 | 02  | Uniswap V2         |
@@ -134,6 +136,31 @@ Singleton hooks route swaps through **Uniswap V3–compatible** pools (`swap` + 
 #### Defined interfaces
 
 Minimal interfaces live under `implementations/UniswapV3/interfaces/` and `implementations/Slipstream/interfaces/` (`IUniswapV3Pool`, `IUniswapV3Factory`, `ISlipstreamFactory`, `IQuoterV2`, `IUniswapV3SwapCallback`) so the repo does not require a full `v3-core` submodule.
+
+### Velodrome V2 / Aerodrome classic pools
+
+Singleton hooks route swaps through **Velodrome V2–lineage** classic pools — Aerodrome's "Volatile AMM" (vAMM, `x*y`) and "Stable AMM" (sAMM, `x^3y+y^3x`) pools on Base, and Velodrome V2 forks elsewhere (Aerodrome's concentrated-liquidity pools are Slipstream, above). Volatile and stable pools are served by two separate contracts, so the volatile hook ships without the stable curve's iterative solver. Both extend `BaseVelodromeV2Aggregator`, which holds the shared registry, init checks, swap path and full-fill pricing; each concrete hook supplies only its curve type, `tickSpacing` and exact-output inversion (`_exactOutputInput`). Each external pool is resolved from the immutable PoolFactory via **`getPool(tokenA, tokenB, stable)`**, must report the matching `stable()` flag and the same `factory()`, and must have LP supply. A pool that was never minted can hold reserves (via `sync()`) yet panic in `swap` on any non-zero fee; supply never returns to zero after the first `mint`, so registration checks it once.
+
+| Pool Type | Implementation                  | ID   | PoolKey                                     | Factory lookup                   |
+| --------- | ------------------------------- | ---- | ------------------------------------------- | -------------------------------- |
+| **vAMM**  | `VelodromeV2VolatileAggregator` | `A2` | `fee = DYNAMIC_FEE_FLAG`, `tickSpacing = 1` | `getPool(tokenA, tokenB, false)` |
+| **sAMM**  | `VelodromeV2StableAggregator`   | `A3` | `fee = DYNAMIC_FEE_FLAG`, `tickSpacing = 2` | `getPool(tokenA, tokenB, true)`  |
+
+#### Key Details
+
+- **Live fee**: the swap fee is per pool and mutable by the factory's fee manager (basis points, capped at 3% by the factory), so it is read from `factory.getFee(pool, stable)` on every quote and swap; `PoolKey.fee` is only the dynamic-fee sentinel and is never charged.
+- **Exact input**: priced with the pool's own `getAmountOut(amountIn, tokenIn)` (fee deducted first, then the curve), so quote and swap agree exactly whenever the pool's `K` check accepts that output. It does except in stable dust pools with extreme imbalance (hundreds of times or more, under one token on the smaller side) and an input token below 18 decimals, where the pool's solver can overstate the output by one 1e18-normalized unit and the swap reverts with the pool's `K()`.
+- **Exact output**: Velodrome has no exact-output pricing, so the hooks compute it.
+  - Volatile inverts `x*y` in closed form, grosses up for the fee, and confirms against `getAmountOut` (for `x*y` the same condition as the pool's `K` check).
+  - Stable inverts `x^3y+y^3x` with a port of the pool's Newton solver (`_get_y`), falling back to bisection when its rounded steps cycle, its derivative rounds to zero or its arithmetic overflows (nearly drained output side). From that candidate it settles on the smallest input that passes a local copy of `Pool.swap`'s fee-adjusted `K` check, so the quote is exact even in dust pools where `getAmountOut` rounds a whole normalized unit away from what `K` allows.
+  - Inputs the PoolManager cannot `take` (above `int128.max`) revert `ExactOutputUnfillable`. Quote and swap share one helper, so neither prices a partial fill: underfilled exact-output and zero-output exact-input revert in both paths.
+- **Fee cap per deployment**: the fee cap is set by each deployed factory (Aerodrome 300 bps, Velodrome on Optimism 100 bps; a Velodrome Superchain factory can return up to 1,000 bps from its `feeModule()`). Pricing handles any fee below 10,000 bps, but check the target factory's cap and `feeModule()` before deploying against anything other than Aerodrome.
+- **Pause**: when `factory.isPaused()`, quotes and swaps revert, so routers do not route into paused pools.
+- **Swap**: optimistic transfer like Uniswap V2 (input sent from the PoolManager to the pool, `swap(amount0Out, amount1Out, poolManager, "")` with empty data, so no pool callback). Exact-input counts the input as the pool does (its balance after the transfer minus its stored reserve), so fee-on-transfer input is priced on what the pool receives, and any input already sitting unsynced in the pool goes to the swapper (exact-input quotes include it too); fee-on-transfer input is unsupported for exact-output. The output must reach the PoolManager in full (at least the priced amount for exact-input, exactly the requested amount for exact-output), so fee-on-transfer and rebasing-down output tokens are unsupported. The hook calls `PoolManager.sync` and `settle` during the swap, so integrators must finish their own `sync`, transfer and `settle` before calling `swap`.
+
+#### Defined interfaces
+
+Minimal interfaces live under `implementations/VelodromeV2/interfaces/` (`IVelodromeV2Pool`, `IVelodromeV2PoolFactory`) for the subset of the Velodrome V2 / Aerodrome ABI the hooks use.
 
 ### UniswapX (Dutch orders)
 
