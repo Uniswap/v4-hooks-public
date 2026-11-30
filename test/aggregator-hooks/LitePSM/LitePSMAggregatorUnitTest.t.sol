@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.26;
 
 import "forge-std/Test.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
@@ -17,12 +17,14 @@ import {IAggregatorHook} from "../../../src/aggregator-hooks/interfaces/IAggrega
 import {LitePSMAggregator} from "../../../src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol";
 import {ILitePSM} from "../../../src/aggregator-hooks/implementations/LitePSM/interfaces/ILitePSM.sol";
 import {MockLitePSM} from "./mocks/MockLitePSM.sol";
-import {MockV4FeePolicy, MockAggregatorHookRuleset} from "../mocks/MockV4FeePolicy.sol";
-import {
-    AGGREGATOR_HOOK_RULESET_KEY,
-    IV4ProtocolFeeRuleset
-} from "../../../src/aggregator-hooks/interfaces/IV4ProtocolFeeRuleset.sol";
 import {ERC165Checker} from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
+import {V4FeePolicy} from "../protocol-fees/feeAdapters/V4FeePolicy.sol";
+import {V4AggregatorHookRuleset} from "../protocol-fees/feeAdapters/rulesets/V4AggregatorHookRuleset.sol";
+import {IV4ProtocolFeeRuleset} from "../protocol-fees/interfaces/IV4FeePolicy.sol";
+import {
+    IV4AggregatorHookRuleset,
+    AGGREGATOR_HOOK_RULESET_KEY
+} from "../protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
 
 contract LitePSMAggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
@@ -471,9 +473,13 @@ contract LitePSMAggregatorUnitTest is Test {
     // ── Protocol fee ruleset ───────────────────────────────────────────────────
 
     function test_getProtocolFee_zeroEvenWithAggregatorRuleset() public {
-        MockV4FeePolicy policy = new MockV4FeePolicy();
-        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, new MockAggregatorHookRuleset(250));
-        policy.setDefaultFee(100);
+        // The real V4FeePolicy and V4AggregatorHookRuleset (copies of Uniswap/protocol-fees @ 0a41a6e).
+        V4FeePolicy policy = new V4FeePolicy(address(this), address(this));
+        policy.setProtocolFeeRuleset(
+            AGGREGATOR_HOOK_RULESET_KEY,
+            new V4AggregatorHookRuleset(1000, 300, new IV4AggregatorHookRuleset.CurrencyId[](0))
+        );
+        policy.setDefaultFee((100 << 12) | 100);
 
         assertTrue(ERC165Checker.supportsInterface(address(hook), type(IV4ProtocolFeeRuleset).interfaceId));
         vm.prank(address(policy));
