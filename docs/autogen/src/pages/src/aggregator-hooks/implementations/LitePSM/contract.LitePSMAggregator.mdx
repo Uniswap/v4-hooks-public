@@ -5,7 +5,7 @@ description: "Singleton Uniswap V4 hook that routes gem ↔ stable swaps through
 
 # LitePSMAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/f8391369da198d284b54538248d1a0c25a189e7f/src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -130,28 +130,35 @@ function pseudoTotalValueLocked(PoolId poolId) external view override returns (u
 | amount0 | `uint256` | The amount of token0 in the aggregated pool |
 | amount1 | `uint256` | The amount of token1 in the aggregated pool |
 
-<a id="protocolfeeflags"></a>
+<a id="getprotocolfee-poolkey"></a>
 
-### protocolFeeFlags
+### getProtocolFee
 
-Returns the hook's self-reported behavioral flags.
+Returns the protocol fee of a pool.
 
 <i>
 
-Return 0 to indicate no self-classification (falls through to defaultFee).
-The bitfield is opaque to the policy; see the governance guide for active conventions.
+LitePSM pools have no protocol fee, so the hook does not forward to the aggregator hook ruleset. The fee
+stays zero even if the default fee of the policy changes, which the hook would otherwise multiply by
+`protocolFeeMultiplier`. Governance can still set a ruleset for the hook address on the policy.
 
 </i>
 
 ```solidity
-function protocolFeeFlags() external pure override returns (uint256);
+function getProtocolFee(PoolKey calldata) external pure override returns (uint24);
 ```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolKey` | The key of the pool. |
 
 **Returns**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| &lt;none&gt; | `uint256` |  |
+| &lt;none&gt; | `uint24` | The protocol fee, in pips. The lower 12 bits are the fee of a zeroForOne swap, and the upper 12 bits<br/>are the fee of a oneForZero swap. |
 
 <a id="_rawquote-bool-int256-poolid"></a>
 

@@ -39,8 +39,8 @@ import {OrderQuoter} from "@uniswapx/lens/OrderQuoter.sol";
 /// @dev    Routing-style quoting (no hookData) is unsupported: `quote`/`_rawQuote`/`pseudoTotalValueLocked` revert
 ///         because the order is only known at swap time. Use `quoteWithHookData`, which resolves the supplied order
 ///         via UniswapX's OrderQuoter (note: not a view — see `_rawQuoteWithHookData`).
-/// @dev    This hook opts out of protocol-fee classification: `protocolFeeFlags` returns 0, so pools using it
-///         are not subject to a protocol fee.
+/// @dev    Pools using this hook are not subject to a protocol fee: `getProtocolFee` returns 0 rather than forwarding
+///         to the policy's aggregator hook ruleset.
 contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     using SafeERC20 for IERC20;
 
@@ -93,7 +93,11 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
         orderQuoter = new OrderQuoter();
     }
 
-    function protocolFeeFlags() external pure override returns (uint256) {
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev UniswapX pools have no protocol fee (the hook fills an order at its signed price), so the hook does not
+    ///      forward to the aggregator hook ruleset. Governance can still set a ruleset for the hook address on the
+    ///      policy.
+    function getProtocolFee(PoolKey calldata) external pure override returns (uint24) {
         return 0;
     }
 
