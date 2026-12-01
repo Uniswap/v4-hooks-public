@@ -15,6 +15,7 @@ import {IReactor} from "@uniswapx/interfaces/IReactor.sol";
 import {IReactorCallback} from "@uniswapx/interfaces/IReactorCallback.sol";
 import {ResolvedOrder, SignedOrder} from "@uniswapx/base/ReactorStructs.sol";
 import {OrderQuoter} from "@uniswapx/lens/OrderQuoter.sol";
+import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 
 /// @title UniswapXAggregator
 /// @notice Uniswap V4 hook whose "liquidity source" is a single UniswapX order (e.g. a Dutch order)
@@ -42,6 +43,8 @@ import {OrderQuoter} from "@uniswapx/lens/OrderQuoter.sol";
 /// @dev    Pools using this hook are not subject to a protocol fee: `getProtocolFee` returns 0 rather than forwarding
 ///         to the policy's aggregator hook ruleset.
 contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
+    using CustomRevert for bytes4;
+
     using SafeERC20 for IERC20;
 
     /// @notice The UniswapX reactor this hook fills orders against
@@ -61,10 +64,13 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     // bytes32(uint256(keccak256("UniswapXAggregator.transient.resolvedOutput")) - 1)
     bytes32 private constant RESOLVED_OUTPUT_SLOT = 0xc5b5e49dc52e02802787e6d9f0f9a1f57867b6b3c54b85bf17b6914c521972d2;
 
-    /// @dev Upper bound for order amounts. The V4 swap delta is formed via `int128(uint128(amount))` in the
-    ///      base `_processAmounts`, so any amount above `int128.max` would silently sign-flip/truncate the
-    ///      delta. Both the order input and (summed) output are validated against this before being used.
+    /// @dev Upper bound for order amounts. The V4 swap delta is an `int128`; the base reverts on a larger amount
+    ///      (SafeCast), and validating both the order input and (summed) output against this bound first gives the
+    ///      quote and the fill the same descriptive errors.
     uint256 private constant MAX_INT128 = uint256(uint128(type(int128).max));
+
+    /// @dev Gas cap for `OrderQuoter.getReactor` when validating indicative-quote `hookData`
+    uint256 private constant GET_REACTOR_GAS = 30_000;
 
     error Reentrancy();
     error ProhibitedEntry();
@@ -80,6 +86,7 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     error OrderOutputOverflow();
     error NativeTransferFailed();
     error TVLNotSupported();
+    error OrderReactorMismatch();
 
     /// @notice Emitted when the surplus between the V4 swap amount and the resolved order amount is
     ///         forwarded to the token jar
@@ -118,37 +125,85 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
 
         ResolvedOrder memory resolved = orderQuoter.quote(order.order, order.sig);
 
+        bytes4 failure;
+        (amountUnspecified, failure) = _resolvedQuote(resolved, amountSpecified);
+        if (failure != bytes4(0)) failure.revertWith();
+    }
+
+    /// @notice The V4 swap's unspecified amount for a resolved order, or the error the fill would revert with
+    /// @return amountUnspecified Exact-in: the order input the swapper receives; exact-out: the order output it pays
+    /// @return failure Zero on success, else the selector of the error `_conductSwap`/`reactorCallback` would raise
+    function _resolvedQuote(ResolvedOrder memory resolved, int256 amountSpecified)
+        internal
+        pure
+        returns (uint256 amountUnspecified, bytes4 failure)
+    {
         // Sum the order's outputs. The fill requires all outputs share one token (the V4 swapper's input
         // currency), so enforce that same-token invariant here too — otherwise a quote could return a
         // meaningless sum across differing tokens that `reactorCallback` would later reject at fill time.
-        if (resolved.outputs.length == 0) revert NoOrderOutputs();
+        if (resolved.outputs.length == 0) return (0, NoOrderOutputs.selector);
         address outputToken = resolved.outputs[0].token;
         uint256 orderOutput;
         for (uint256 i = 0; i < resolved.outputs.length; i++) {
-            if (resolved.outputs[i].token != outputToken) revert InconsistentOrderOutputs();
+            if (resolved.outputs[i].token != outputToken) return (0, InconsistentOrderOutputs.selector);
             orderOutput += resolved.outputs[i].amount;
         }
 
-        // Mirror the execution-time `int128` narrowing (see MAX_INT128) so a quote never returns an amount
+        // Mirror the execution-time `int128` bound (see MAX_INT128) so a quote never returns an amount
         // that `_conductSwap` would later reject as overflowing. For exact-in the amount actually taken from
         // the PoolManager is the swapper's full specified input, so that is what must fit in an int128.
-        if (orderOutput > MAX_INT128) revert OrderOutputOverflow();
-        if (resolved.input.amount > MAX_INT128) revert OrderInputOverflow();
-        if (amountSpecified < 0 && uint256(-amountSpecified) > MAX_INT128) revert OrderOutputOverflow();
+        if (orderOutput > MAX_INT128) return (0, OrderOutputOverflow.selector);
+        if (resolved.input.amount > MAX_INT128) return (0, OrderInputOverflow.selector);
+        if (amountSpecified < 0 && uint256(-amountSpecified) > MAX_INT128) return (0, OrderOutputOverflow.selector);
 
         // The order itself fills all-or-nothing, but the V4 swap amount only needs to cover it (mirroring
         // the execution-time bounds in `reactorCallback`/`_conductSwap`).
         // Exact-in: the V4 swap input is `-amountSpecified` (in the order's output token); it must be at
         // least the order's required output. Any surplus input is forwarded to the token jar at swap time.
-        if (amountSpecified < 0 && -amountSpecified < int256(orderOutput)) revert OrderAmountMismatch();
+        if (amountSpecified < 0 && -amountSpecified < int256(orderOutput)) return (0, OrderAmountMismatch.selector);
         // Exact-out: the V4 swapper requests `amountSpecified` of the order's input token; the order must
         // supply at least that much. Any surplus order input is forwarded to the token jar at swap time.
-        if (amountSpecified > 0 && amountSpecified > int256(resolved.input.amount)) revert OrderAmountMismatch();
+        if (amountSpecified > 0 && amountSpecified > int256(resolved.input.amount)) {
+            return (0, OrderAmountMismatch.selector);
+        }
 
         // The hook fills atomically: the V4 swapper provides the order's OUTPUT and receives its INPUT.
         // exact-in  (amountSpecified < 0): swapper specified the input it provides (order output) -> receives order input
         // exact-out (amountSpecified > 0): swapper specified the output it wants (order input)   -> pays order output
-        return amountSpecified < 0 ? resolved.input.amount : orderOutput;
+        return (amountSpecified < 0 ? resolved.input.amount : orderOutput, bytes4(0));
+    }
+
+    /// @inheritdoc BaseHookDataAggregator
+    /// @dev Unlike `quoteWithHookData`, checks the order against the pool and direction: the order's input token must
+    ///      be the swapper's output currency (`OrderInputMismatch`) and its output token the swapper's input currency
+    ///      (`OrderOutputMismatch`), as the fill requires. An order the reactor cannot resolve (expired, filled, bad
+    ///      signature, unfunded) or amounts it cannot serve return `0`.
+    function _indicativeQuote(
+        PoolKey calldata key,
+        PoolId poolId,
+        bool zeroForOne,
+        int256 amountSpecified,
+        bytes calldata hookData
+    ) internal override returns (uint256) {
+        SignedOrder memory order = abi.decode(hookData, (SignedOrder));
+        ResolvedOrder memory resolved;
+        uint256 gasBefore = gasleft();
+        try orderQuoter.quote(order.order, order.sig) returns (ResolvedOrder memory r) {
+            resolved = r;
+        } catch (bytes memory reason) {
+            return _quoteFailed(reason, gasBefore);
+        }
+
+        (Currency swapperIn, Currency swapperOut) =
+            zeroForOne ? (key.currency0, key.currency1) : (key.currency1, key.currency0);
+        if (!_matches(swapperOut, address(resolved.input.token))) revert OrderInputMismatch();
+        if (resolved.outputs.length != 0 && !_matches(swapperIn, resolved.outputs[0].token)) {
+            revert OrderOutputMismatch();
+        }
+
+        (uint256 amountUnspecified, bytes4 failure) = _resolvedQuote(resolved, amountSpecified);
+        if (failure != bytes4(0)) return 0;
+        return _innerQuote(zeroForOne, amountSpecified, poolId, amountUnspecified);
     }
 
     /// @inheritdoc IReactorCallback
@@ -223,9 +278,45 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     }
 
     /// @inheritdoc BaseAggregatorHook
-    /// @dev No persistent liquidity exists; TVL is undefined for an order-filling hook.
-    function pseudoTotalValueLocked(PoolId) external pure override returns (uint256, uint256) {
+    function pseudoTotalValueLocked(PoolId poolId) external pure override returns (uint256, uint256) {
+        return _reserves(poolId);
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev No persistent liquidity exists; TVL is undefined for an order-filling hook, so `pseudoTotalValueLocked`
+    ///      reverts and the hook does not report URC-3 stats.
+    function _reserves(PoolId) internal pure override returns (uint256, uint256) {
         revert TVLNotSupported();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    function _supportsHookStats() internal pure override returns (bool) {
+        return false;
+    }
+
+    /// @inheritdoc BaseHookDataAggregator
+    /// @dev `hookData` must ABI-decode as a `SignedOrder` (attempted through `decodeSignedOrder`) whose order names a
+    ///      reactor (`OrderQuoter.getReactor`); otherwise `MalformedHookData`. An order for a different reactor than
+    ///      this hook's reverts `OrderReactorMismatch`: the fill would only go through `reactor`.
+    function _checkHookData(bytes calldata hookData) internal view override {
+        SignedOrder memory order;
+        try this.decodeSignedOrder(hookData) returns (SignedOrder memory decoded) {
+            order = decoded;
+        } catch {
+            revert MalformedHookData();
+        }
+        // `getReactor` reads the reactor at an offset taken from the order bytes; on garbage it can expand memory until
+        // it runs out of gas, so cap it (a well-formed order costs a few hundred gas).
+        try orderQuoter.getReactor{gas: GET_REACTOR_GAS}(order.order) returns (IReactor orderReactor) {
+            if (orderReactor != reactor) revert OrderReactorMismatch();
+        } catch {
+            revert MalformedHookData();
+        }
+    }
+
+    /// @notice ABI-decodes `hookData` as a `SignedOrder` (used to detect malformed payloads)
+    function decodeSignedOrder(bytes calldata hookData) external pure returns (SignedOrder memory) {
+        return abi.decode(hookData, (SignedOrder));
     }
 
     /// @notice Returns true if `token` represents native ETH on the order side, accounting for WETH equivalence
@@ -294,8 +385,8 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
         _setTransientResolved(RESOLVED_INPUT_SLOT, 0);
         _setTransientResolved(RESOLVED_OUTPUT_SLOT, 0);
 
-        // Guard the true narrowing site: both amounts are cast to int128 when the base forms the swap delta.
-        // Above int128.max the cast silently sign-flips/truncates, so reject here before that happens.
+        // Both amounts become int128 swap deltas in the base, which reverts above int128.max; reject here first with
+        // the order-specific errors.
         if (amountTake > MAX_INT128) revert OrderOutputOverflow();
         if (amountSettle > MAX_INT128) revert OrderInputOverflow();
 

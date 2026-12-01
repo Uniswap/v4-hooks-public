@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pragma solidity ^0.8.0;
 
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
@@ -66,7 +67,7 @@ abstract contract ProtocolFees {
         emit ProtocolFeesCollected(tokenJar, unspecifiedCurrency, protocolFeeAmount);
         poolManager.take(unspecifiedCurrency, tokenJar, protocolFeeAmount);
 
-        return int128(uint128(protocolFeeAmount));
+        return SafeCast.toInt128(SafeCast.toInt256(protocolFeeAmount));
     }
 
     function _calculateProtocolFeeAmount(uint24 protocolFee, bool isExactInput, uint256 amountUnspecified)

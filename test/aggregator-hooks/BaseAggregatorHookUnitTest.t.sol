@@ -21,6 +21,9 @@ import {MockV4FeeAdapter} from "./mocks/MockV4FeeAdapter.sol";
 import {HookMiner} from "../../src/utils/HookMiner.sol";
 import {BaseAggregatorHook} from "../../src/aggregator-hooks/BaseAggregatorHook.sol";
 import {IAggregatorHook} from "../../src/aggregator-hooks/interfaces/IAggregatorHook.sol";
+import {IHookStats} from "../../src/aggregator-hooks/interfaces/IHookStats.sol";
+import {IALFHook} from "../../src/aggregator-hooks/interfaces/IALFHook.sol";
+import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 
 contract BaseAggregatorHookUnitTest is Test {
@@ -162,7 +165,8 @@ contract BaseAggregatorHookUnitTest is Test {
         assertEq(token1.balanceOf(alice), INITIAL_BALANCE + amountOut);
     }
 
-    /// @dev PoolManager passes `msg.sender` into the hook (the swap router), not the end user.
+    /// @dev PoolManager passes `msg.sender` into the hook (the swap router), not the end user. URC-2: amounts are the
+    ///      swapper's deltas in pool token order (token0 paid in is negative, token1 received is positive).
     function test_beforeSwap_emitsHookSwap_exactIn() public {
         uint256 amountIn = 100 ether;
         uint256 amountOut = 95 ether;
@@ -170,7 +174,9 @@ contract BaseAggregatorHookUnitTest is Test {
         token1.mint(address(hook), amountOut);
 
         vm.expectEmit(true, true, false, true, address(hook));
-        emit IAggregatorHook.HookSwap(poolId, address(swapRouter), int256(amountIn), -int256(amountOut), 0);
+        emit IAggregatorHook.HookSwap(
+            poolId, address(swapRouter), -int128(int256(amountIn)), int128(int256(amountOut)), 0
+        );
 
         vm.prank(alice);
         swapRouter.swap(
@@ -181,6 +187,7 @@ contract BaseAggregatorHookUnitTest is Test {
         );
     }
 
+    /// @dev oneForZero exact-out: token0 received is positive, token1 paid in is negative.
     function test_beforeSwap_emitsHookSwap_exactOut() public {
         uint256 amountOut = 50 ether;
         uint256 amountIn = 55 ether;
@@ -188,7 +195,9 @@ contract BaseAggregatorHookUnitTest is Test {
         token0.mint(address(hook), amountIn);
 
         vm.expectEmit(true, true, false, true, address(hook));
-        emit IAggregatorHook.HookSwap(poolId, address(swapRouter), -int256(amountOut), int256(amountIn), 0);
+        emit IAggregatorHook.HookSwap(
+            poolId, address(swapRouter), int128(int256(amountOut)), -int128(int256(amountIn)), 0
+        );
         vm.prank(alice);
         swapRouter.swap(
             poolKey,
@@ -511,5 +520,179 @@ contract BaseAggregatorHookUnitTest is Test {
 
             assertEq(token0.balanceOf(tokenJar) - tokenJarToken0Before, expectedFee, "tokenJar oneForZero fee");
         }
+    }
+
+    // ===============================================================================================================
+    // URC-2 / URC-3 / URC-4
+    // ===============================================================================================================
+
+    /// @dev URC-2 forbids truncating a delta into `int128`; an output above int128.max reverts the swap.
+    function test_beforeSwap_amountAboveInt128_reverts() public {
+        uint256 amountIn = 100 ether;
+        uint256 amountOut = uint256(uint128(type(int128).max)) + 1;
+        externalSource.setReturns(amountOut, amountIn, false);
+        token1.mint(address(hook), amountOut);
+
+        vm.prank(alice);
+        vm.expectRevert();
+        swapRouter.swap(
+            poolKey,
+            SwapParams({zeroForOne: true, amountSpecified: -int256(amountIn), sqrtPriceLimitX96: MIN_PRICE}),
+            SafePoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
+            ""
+        );
+    }
+
+    function test_supportsInterface() public view {
+        assertTrue(hook.supportsInterface(type(IERC165).interfaceId), "IERC165");
+        assertTrue(hook.supportsInterface(0x01ffc9a7), "ERC-165 id");
+        assertTrue(hook.supportsInterface(type(IALFHook).interfaceId), "IALFHook");
+        assertTrue(hook.supportsInterface(type(IHookStats).interfaceId), "IHookStats");
+        assertFalse(hook.supportsInterface(0xffffffff), "0xffffffff");
+        assertFalse(hook.supportsInterface(type(IAggregatorHook).interfaceId), "IAggregatorHook not advertised");
+    }
+
+    function test_hookStats_reportsReserves() public {
+        hook.setMockPseudoTVL(123, 456);
+        (uint256 r0, uint256 r1) = hook.getReserves(poolKey);
+        assertEq(r0, 123);
+        assertEq(r1, 456);
+        (uint256 e0, uint256 e1) = hook.getEffectiveLiquidity(poolKey);
+        assertEq(e0, 123);
+        assertEq(e1, 456);
+        (uint256 p0, uint256 p1) = hook.pseudoTotalValueLocked(poolId);
+        assertEq(p0, r0);
+        assertEq(p1, r1);
+        assertEq(hook.hook(), address(hook));
+    }
+
+    function test_hookStats_foreignKey_reverts() public {
+        PoolKey memory foreign = poolKey;
+        foreign.hooks = IHooks(address(0xBEEF));
+        vm.expectRevert(IAggregatorHook.PoolDoesNotExist.selector);
+        hook.getReserves(foreign);
+        vm.expectRevert(IAggregatorHook.PoolDoesNotExist.selector);
+        hook.getEffectiveLiquidity(foreign);
+
+        PoolKey memory uninitialized = poolKey;
+        uninitialized.fee = FEE + 1;
+        vm.expectRevert(IAggregatorHook.PoolDoesNotExist.selector);
+        hook.getReserves(uninitialized);
+    }
+
+    function test_indicativeQuote_matchesQuote() public {
+        hook.setMockQuoteReturn(95 ether);
+        assertEq(hook.getIndicativeQuote(poolKey, true, -100 ether, ""), hook.quote(true, -100 ether, poolId));
+        assertEq(hook.getIndicativeQuote(poolKey, true, -100 ether, ""), 95 ether);
+        // hookData is accepted and ignored by hooks that need no payload
+        assertEq(hook.getIndicativeQuote(poolKey, false, 50 ether, hex"1234"), 95 ether);
+    }
+
+    function test_indicativeQuote_includesProtocolFee() public {
+        _setProtocolFee(500);
+        hook.setMockQuoteReturn(95 ether);
+        uint256 q = hook.getIndicativeQuote(poolKey, true, -100 ether, "");
+        assertEq(q, hook.quote(true, -100 ether, poolId));
+        assertLt(q, 95 ether);
+    }
+
+    function test_indicativeQuote_zeroAmount_returnsZero() public {
+        hook.setMockQuoteReturn(95 ether);
+        assertEq(hook.getIndicativeQuote(poolKey, true, 0, ""), 0);
+    }
+
+    function test_indicativeQuote_sourceReverts_returnsZero() public {
+        hook.setMockQuoteReverts(true);
+        assertEq(hook.getIndicativeQuote(poolKey, true, -100 ether, ""), 0);
+    }
+
+    function test_indicativeQuote_foreignKey_reverts() public {
+        PoolKey memory foreign = poolKey;
+        foreign.hooks = IHooks(address(0xBEEF));
+        vm.expectRevert(IAggregatorHook.PoolDoesNotExist.selector);
+        hook.getIndicativeQuote(foreign, true, -100 ether, "");
+    }
+
+    function test_alfMetadata() public view {
+        assertTrue(hook.isLive());
+        assertEq(hook.maxGas(), 1_000_000);
+        (uint256 amountIn, uint256 amountOut) = hook.swapToPrice(poolKey, true, -100 ether, MIN_PRICE, "");
+        assertEq(amountIn, 0);
+        assertEq(amountOut, 0);
+    }
+
+    /// @dev An inner quote that runs out of gas is the caller's gas limit, not "no liquidity": it reverts.
+    function test_indicativeQuote_innerOutOfGas_reverts() public {
+        hook.setMockQuoteBurnsGas(true);
+        vm.expectRevert(BaseAggregatorHook.QuoteOutOfGas.selector);
+        hook.getIndicativeQuote{gas: 500_000}(poolKey, true, -100 ether, "");
+    }
+
+    function _swapEmits(bool zeroForOne, int256 amountSpecified, int128 amount0, int128 amount1, uint24 swapFee)
+        internal
+    {
+        vm.expectEmit(true, true, false, true, address(hook));
+        emit IAggregatorHook.HookSwap(poolId, address(swapRouter), amount0, amount1, swapFee);
+        vm.prank(alice);
+        swapRouter.swap(
+            poolKey,
+            SwapParams({
+                zeroForOne: zeroForOne,
+                amountSpecified: amountSpecified,
+                sqrtPriceLimitX96: zeroForOne ? MIN_PRICE : MAX_PRICE
+            }),
+            SafePoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
+            ""
+        );
+    }
+
+    /// @dev URC-2 signs for the two remaining cases: zeroForOne exact-out and oneForZero exact-in.
+    function test_beforeSwap_emitsHookSwap_zeroForOne_exactOut() public {
+        uint256 amountOut = 50 ether;
+        uint256 amountIn = 55 ether;
+        externalSource.setReturns(amountOut, amountIn, false);
+        token1.mint(address(hook), amountOut);
+        _swapEmits(true, int256(amountOut), -int128(int256(amountIn)), int128(int256(amountOut)), 0);
+    }
+
+    function test_beforeSwap_emitsHookSwap_oneForZero_exactIn() public {
+        uint256 amountIn = 100 ether;
+        uint256 amountOut = 95 ether;
+        externalSource.setReturns(amountOut, amountIn, false);
+        token0.mint(address(hook), amountOut);
+        _swapEmits(false, -int256(amountIn), int128(int256(amountOut)), -int128(int256(amountIn)), 0);
+    }
+
+    /// @dev With a protocol fee the emitted fill is net of it: exact-in output reduced, exact-out input increased.
+    function test_beforeSwap_emitsHookSwap_withProtocolFee() public {
+        uint24 fee = 500;
+        _setProtocolFee(fee);
+
+        uint256 amountIn = 100 ether;
+        uint256 amountOut = 95 ether;
+        externalSource.setReturns(amountOut, amountIn, false);
+        token1.mint(address(hook), amountOut);
+        uint256 feeIn = FullMath.mulDivRoundingUp(amountOut, fee * 25, ProtocolFeeLibrary.PIPS_DENOMINATOR);
+        _swapEmits(true, -int256(amountIn), -int128(int256(amountIn)), int128(int256(amountOut - feeIn)), fee * 25);
+
+        uint256 outB = 50 ether;
+        uint256 inB = 55 ether;
+        externalSource.setReturns(outB, inB, false);
+        token1.mint(address(hook), outB);
+        uint256 feeOut = FullMath.mulDivRoundingUp(inB, fee * 25, ProtocolFeeLibrary.PIPS_DENOMINATOR - fee * 25);
+        _swapEmits(true, int256(outB), -int128(int256(inB + feeOut)), int128(int256(outB)), fee * 25);
+    }
+
+    /// @dev No token jar: no fee is taken, so the event reports a zero fee rate even though one is configured.
+    function test_beforeSwap_emitsHookSwap_noTokenJar_zeroSwapFee() public {
+        _setProtocolFee(500);
+        poolManager.setProtocolFeeController(address(0));
+        hook.pollTokenJar();
+
+        uint256 amountIn = 100 ether;
+        uint256 amountOut = 95 ether;
+        externalSource.setReturns(amountOut, amountIn, false);
+        token1.mint(address(hook), amountOut);
+        _swapEmits(true, -int256(amountIn), -int128(int256(amountIn)), int128(int256(amountOut)), 0);
     }
 }

@@ -12,7 +12,11 @@ interface IAggregatorHook {
 
     event AggregatorPoolRegistered(PoolId indexed poolId);
     event TokenJarUpdated(address indexed tokenJar);
-    event HookSwap(PoolId indexed poolId, address indexed sender, int256 amount0, int256 amount1, uint24 swapFee);
+    /// @notice URC-2 swap event: the hook's fill, in pool token order, from the swapper's perspective (negative =
+    ///         paid by the swapper, positive = paid to the swapper), after the protocol fee
+    /// @dev https://github.com/Uniswap/URCs/blob/main/URCs/urc-2.md. `swapFee` is the protocol fee rate applied by
+    ///      the hook, in pips.
+    event HookSwap(PoolId indexed id, address indexed sender, int128 amount0, int128 amount1, uint24 swapFee);
 
     /// @notice Quotes amount of unspecified side for a given amount of specified side
     /// @param zeroToOne Whether the swap is from token0 to token1 or from token1 to token0
@@ -26,5 +30,7 @@ interface IAggregatorHook {
     /// @param poolId The pool ID of the UniswapV4 pool
     /// @return amount0 The amount of token0 in the aggregated pool
     /// @return amount1 The amount of token1 in the aggregated pool
+    /// @dev A `view` for every hook that reports URC-3 stats (`getReserves` returns the same values). Not declared
+    ///      `view` here because some liquidity sources (Fluid) can only be read through non-view resolvers.
     function pseudoTotalValueLocked(PoolId poolId) external returns (uint256 amount0, uint256 amount1);
 }

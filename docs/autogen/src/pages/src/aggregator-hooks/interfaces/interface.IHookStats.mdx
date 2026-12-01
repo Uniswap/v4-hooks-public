@@ -1,0 +1,83 @@
+---
+title: "IHookStats"
+description: "URC-3: read-only interface through which Uniswap v4 hooks report TVL and immediately swappable liquidity"
+---
+
+# IHookStats
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c674e274ea98050e98c1a5fa6ba1bbe91022dd94/src/aggregator-hooks/interfaces/IHookStats.sol)
+
+**Title:** IHookStats
+
+URC-3: read-only interface through which Uniswap v4 hooks report TVL and immediately swappable liquidity
+
+<i>
+
+https://github.com/Uniswap/URCs/blob/main/URCs/urc-3.md
+
+</i>
+
+## Functions
+
+<a id="getreserves-poolkey"></a>
+
+### getReserves
+
+Total reserves managed by the hook for a pool
+
+```solidity
+function getReserves(PoolKey calldata key) external view returns (uint256 token0, uint256 token1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` | The pool key for the specific pool |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token0 | `uint256` | Total token0 reserves |
+| token1 | `uint256` | Total token1 reserves |
+
+<a id="geteffectiveliquidity-poolkey"></a>
+
+### getEffectiveLiquidity
+
+Assets available for immediate swapping
+
+```solidity
+function getEffectiveLiquidity(PoolKey calldata key) external view returns (uint256 token0, uint256 token1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` | The pool key for the specific pool |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token0 | `uint256` | Immediately swappable token0 liquidity |
+| token1 | `uint256` | Immediately swappable token1 liquidity |
+
+<a id="hook"></a>
+
+### hook
+
+The hook whose stats this contract reports
+
+```solidity
+function hook() external view returns (address);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `address` | The hook address, or the contract's own address when the hook implements the interface directly |
+

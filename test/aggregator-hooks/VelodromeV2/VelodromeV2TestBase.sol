@@ -37,6 +37,14 @@ interface IVelodromeV2Aggregator {
     function factory() external view returns (address);
     function STABLE() external view returns (bool);
     function TICK_SPACING() external view returns (int24);
+    function getReserves(PoolKey calldata key) external view returns (uint256, uint256);
+    function getEffectiveLiquidity(PoolKey calldata key) external view returns (uint256, uint256);
+    function getIndicativeQuote(PoolKey calldata key, bool zeroForOne, int256 amountSpecified, bytes calldata hookData)
+        external
+        returns (uint256);
+    function isLive() external view returns (bool);
+    function maxGas() external view returns (uint32);
+    function supportsInterface(bytes4 interfaceId) external view returns (bool);
 }
 
 interface IVelodromeV2PoolMint {

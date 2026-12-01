@@ -385,6 +385,64 @@ abstract contract VelodromeV2AggregatorUnitTest is VelodromeV2TestBase {
     }
 
     // ---------------------------------------------------------------------------------------------------------------
+    // URC-3 / URC-4
+    // ---------------------------------------------------------------------------------------------------------------
+
+    function test_urc_hookStats_matchPoolReserves() public view {
+        (uint256 r0, uint256 r1) = hook.getReserves(poolKey);
+        (uint256 p0, uint256 p1) = hook.pseudoTotalValueLocked(poolId);
+        (uint256 g0, uint256 g1,) = IVelodromeV2Pool(pool).getReserves();
+        assertEq(r0, g0);
+        assertEq(r1, g1);
+        assertEq(p0, g0);
+        assertEq(p1, g1);
+        (uint256 e0, uint256 e1) = hook.getEffectiveLiquidity(poolKey);
+        assertEq(e0, g0);
+        assertEq(e1, g1);
+        assertTrue(hook.supportsInterface(0x01ffc9a7));
+    }
+
+    function test_urc_indicativeQuote_matchesQuote() public {
+        (uint256 reserveIn, uint256 reserveOut) = _reserves(true);
+        int256 exactIn = -int256(reserveIn / 100);
+        int256 exactOut = int256(reserveOut / 100);
+        assertEq(hook.getIndicativeQuote(poolKey, true, exactIn, ""), hook.quote(true, exactIn, poolId));
+        assertEq(hook.getIndicativeQuote(poolKey, true, exactOut, ""), hook.quote(true, exactOut, poolId));
+    }
+
+    /// @dev Paused factory: not live, and an indicative quote is "no quote" (0) rather than a revert.
+    function test_urc_paused_notLive_zeroQuote() public {
+        (uint256 reserveIn,) = _reserves(true);
+        assertTrue(hook.isLive());
+        factory.setPaused(true);
+        assertFalse(hook.isLive());
+        assertEq(hook.getIndicativeQuote(poolKey, true, -int256(reserveIn / 100), ""), 0);
+    }
+
+    /// @dev Unfillable amounts (at or beyond the output reserve) are "no quote" (0).
+    function test_urc_unfillable_zeroQuote() public {
+        (, uint256 reserveOut) = _reserves(true);
+        assertEq(hook.getIndicativeQuote(poolKey, true, int256(reserveOut), ""), 0);
+    }
+
+    /// @dev `maxGas` covers the heaviest quotes: a near-total exact-out (solver plus search on the stable curve).
+    function test_urc_maxGas_coversHeavyQuotes() public {
+        (uint256 reserveIn, uint256 reserveOut) = _reserves(true);
+        int256[4] memory amounts = [
+            -int256(reserveIn / 100), -int256(reserveIn * 10), int256(reserveOut / 100), int256(reserveOut * 99 / 100)
+        ];
+        uint256 maxUsed;
+        for (uint256 i; i < amounts.length; ++i) {
+            uint256 g = gasleft();
+            hook.getIndicativeQuote(poolKey, true, amounts[i], "");
+            uint256 used = g - gasleft();
+            if (used > maxUsed) maxUsed = used;
+        }
+        emit log_named_uint("max indicative quote gas", maxUsed);
+        assertLe(maxUsed, hook.maxGas());
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
     // Full-fill guards (misbehaving pool)
     // ---------------------------------------------------------------------------------------------------------------
 

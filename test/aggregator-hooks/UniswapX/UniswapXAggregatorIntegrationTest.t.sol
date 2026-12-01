@@ -35,6 +35,8 @@ import {DeployPermit2} from "../../../lib/uniswapx/test/util/DeployPermit2.sol";
 /// @dev Deploys the canonical Permit2 and a real ExclusiveDutchOrderReactor locally (no fork required). A V4 swap
 ///      against the hook calls the reactor's executeWithCallback; the reactor resolves the order (applying
 ///      Dutch decay) and the hook sources the output from the PoolManager during reactorCallback.
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+
 contract UniswapXAggregatorIntegrationTest is Test, DeployPermit2 {
     using PoolIdLibrary for PoolKey;
     using ExclusiveDutchOrderLib for ExclusiveDutchOrder;
@@ -420,4 +422,74 @@ contract UniswapXAggregatorIntegrationTest is Test, DeployPermit2 {
     }
 
     receive() external payable {}
+
+    // ─────────────────────────── URC-4 indicative quotes ───────────────────────────
+
+    function _fundMaker(uint256 inAmt) internal {
+        tokenA.mint(maker, inAmt);
+        vm.prank(maker);
+        tokenA.approve(address(permit2), type(uint256).max);
+    }
+
+    /// @dev For a real, fillable order the indicative quote equals `quoteWithHookData` in both modes.
+    function test_urc_indicativeQuote_matchesQuoteWithHookData() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(inAmt);
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        assertEq(
+            hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt), hookData),
+            hook.quoteWithHookData(zeroForOne, -int256(outAmt), key.toId(), hookData),
+            "exact-in"
+        );
+        assertEq(
+            hook.getIndicativeQuote(key, zeroForOne, int256(inAmt), hookData),
+            hook.quoteWithHookData(zeroForOne, int256(inAmt), key.toId(), hookData),
+            "exact-out"
+        );
+    }
+
+    /// @dev The wrong direction for the order is a caller error: the fill would revert with the same mismatch.
+    function test_urc_indicativeQuote_wrongDirection_reverts() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(inAmt);
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        vm.expectRevert(UniswapXAggregator.OrderInputMismatch.selector);
+        hook.getIndicativeQuote(key, !zeroForOne, -int256(outAmt), hookData);
+    }
+
+    /// @dev An order the reactor cannot resolve (maker unfunded) or an amount it cannot serve is "no quote" (0).
+    function test_urc_indicativeQuote_unservable_returnsZero() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt), hookData), 0, "unfunded maker");
+
+        _fundMaker(inAmt);
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt / 2), hookData), 0, "input below the order");
+    }
+
+    /// @dev An order for a different reactor could never be filled by this hook.
+    function test_urc_indicativeQuote_otherReactor_reverts() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        ExclusiveDutchOrder memory order =
+            _buildOrder(address(tokenA), 100 ether, 100 ether, address(tokenB), 99 ether, 99 ether, 0);
+        order.info.reactor = IReactor(makeAddr("otherReactor"));
+        bytes memory hookData = abi.encode(SignedOrder({order: abi.encode(order), sig: ""}));
+        vm.expectRevert(UniswapXAggregator.OrderReactorMismatch.selector);
+        hook.getIndicativeQuote(key, true, -int256(99 ether), hookData);
+    }
 }

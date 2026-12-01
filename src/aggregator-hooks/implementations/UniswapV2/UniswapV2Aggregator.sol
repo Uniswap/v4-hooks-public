@@ -54,6 +54,11 @@ contract UniswapV2Aggregator is BaseAggregatorHook {
 
     /// @inheritdoc BaseAggregatorHook
     function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
+        return _reserves(poolId);
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1) {
         address pairAddr = poolIdToExternalPair[poolId];
         if (pairAddr == address(0)) revert PoolDoesNotExist();
         (uint112 reserve0, uint112 reserve1,) = IUniswapV2Pair(pairAddr).getReserves();

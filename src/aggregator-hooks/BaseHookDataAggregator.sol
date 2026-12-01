@@ -104,6 +104,34 @@ abstract contract BaseHookDataAggregator is BaseAggregatorHook {
         virtual
         returns (uint256 amountUnspecified);
 
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev The order or intent lives in `hookData`: empty `hookData` reverts `MissingHookData`, and `hookData` the
+    ///      implementation cannot interpret reverts `MalformedHookData` (see `_checkHookData`).
+    function _validateQuoteHookData(bytes calldata hookData) internal view virtual override {
+        if (hookData.length == 0) revert MissingHookData();
+        _checkHookData(hookData);
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev A well-formed payload that cannot be priced returns `0`.
+    function _indicativeQuote(
+        PoolKey calldata,
+        PoolId poolId,
+        bool zeroForOne,
+        int256 amountSpecified,
+        bytes calldata hookData
+    ) internal virtual override returns (uint256) {
+        uint256 gasBefore = gasleft();
+        try this.quoteWithHookData(zeroForOne, amountSpecified, poolId, hookData) returns (uint256 amountUnspecified) {
+            return amountUnspecified;
+        } catch (bytes memory reason) {
+            return _quoteFailed(reason, gasBefore);
+        }
+    }
+
+    /// @notice Reverts `MalformedHookData` if the implementation cannot interpret non-empty `hookData`
+    function _checkHookData(bytes calldata hookData) internal view virtual;
+
     /// @notice hookData-aware analogue of {BaseAggregatorHook.quote}: resolves the order/intent in `hookData` and
     ///         applies the protocol fee the same way the standard quote does (via the shared `_innerQuote`).
     function quoteWithHookData(bool zeroToOne, int256 amountSpecified, PoolId poolId, bytes calldata hookData)

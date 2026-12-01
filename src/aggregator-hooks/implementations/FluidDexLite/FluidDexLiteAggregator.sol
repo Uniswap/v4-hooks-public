@@ -85,6 +85,18 @@ contract FluidDexLiteAggregator is BaseAggregatorHook, IFluidDexLiteCallback {
     }
 
     /// @inheritdoc BaseAggregatorHook
+    /// @dev Fluid's reserves are only readable through a non-view resolver, so this hook does not report URC-3 stats;
+    ///      `pseudoTotalValueLocked` remains available as a non-view call.
+    function _reserves(PoolId) internal pure override returns (uint256, uint256) {
+        revert HookStatsNotSupported();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    function _supportsHookStats() internal pure override returns (bool) {
+        return false;
+    }
+
+    /// @inheritdoc BaseAggregatorHook
     function pseudoTotalValueLocked(PoolId poolId) external override returns (uint256 amount0, uint256 amount1) {
         if (PoolId.unwrap(poolId) != PoolId.unwrap(localPoolId)) revert PoolDoesNotExist();
         (, IFluidDexLite.Reserves memory reserves) = fluidDexLiteResolver.getPricesAndReserves(dexKey);

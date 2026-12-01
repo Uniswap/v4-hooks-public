@@ -5,7 +5,7 @@ description: "Variant of [BaseAggregatorHook](/src/aggregator-hooks/abstract.Bas
 
 # BaseHookDataAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/3d5b2620fe2b9ba7f01645160e1b841cf585c425/src/aggregator-hooks/BaseHookDataAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c674e274ea98050e98c1a5fa6ba1bbe91022dd94/src/aggregator-hooks/BaseHookDataAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -246,6 +246,83 @@ function _rawQuoteWithHookData(bool zeroToOne, int256 amountSpecified, PoolId po
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | amountUnspecified | `uint256` |  |
+
+<a id="_validatequotehookdata-bytes"></a>
+
+### _validateQuoteHookData
+
+Validates the `hookData` of an indicative quote; reverts `MissingHookData` / `MalformedHookData`
+
+<i>
+
+The order or intent lives in `hookData`: empty `hookData` reverts `MissingHookData`, and `hookData` the
+implementation cannot interpret reverts `MalformedHookData` (see `_checkHookData`).
+
+</i>
+
+```solidity
+function _validateQuoteHookData(bytes calldata hookData) internal view virtual override;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| hookData | `bytes` |  |
+
+<a id="_indicativequote-poolkey-poolid-bool-int256-bytes"></a>
+
+### _indicativeQuote
+
+Prices an indicative quote, returning `0` when the swap cannot be priced
+
+<i>
+
+A well-formed payload that cannot be priced returns `0`.
+
+</i>
+
+```solidity
+function _indicativeQuote(
+        PoolKey calldata,
+        PoolId poolId,
+        bool zeroForOne,
+        int256 amountSpecified,
+        bytes calldata hookData
+    ) internal virtual override returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolKey` |  |
+| poolId | `PoolId` |  |
+| zeroForOne | `bool` |  |
+| amountSpecified | `int256` |  |
+| hookData | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_checkhookdata-bytes"></a>
+
+### _checkHookData
+
+Reverts `MalformedHookData` if the implementation cannot interpret non-empty `hookData`
+
+```solidity
+function _checkHookData(bytes calldata hookData) internal view virtual;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| hookData | `bytes` |  |
 
 <a id="quotewithhookdata-bool-int256-poolid-bytes"></a>
 

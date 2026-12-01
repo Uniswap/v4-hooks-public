@@ -84,6 +84,14 @@ contract TempoExchangeAggregator is BaseAggregatorHook {
 
     /// @inheritdoc BaseAggregatorHook
     function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
+        return _reserves(poolId);
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev URC-3 accounting basis: the Tempo exchange precompile's total balance of each token. The exchange is
+    ///      one shared venue, so this covers every pair and order book holding the token and overstates what this
+    ///      pool alone can fill; `getIndicativeQuote` is the authoritative signal for a given size.
+    function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1) {
         PoolTokens storage tokens = poolIdToTokens[poolId];
         if (tokens.token0 == address(0)) revert PoolDoesNotExist();
         // Tempo exchange is a precompiled contract, query token balances directly

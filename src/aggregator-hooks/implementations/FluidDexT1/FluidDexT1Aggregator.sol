@@ -104,6 +104,18 @@ contract FluidDexT1Aggregator is BaseAggregatorHook, IDexCallback {
     }
 
     /// @inheritdoc BaseAggregatorHook
+    /// @dev Fluid's reserves are only readable through a non-view resolver, so this hook does not report URC-3 stats;
+    ///      `pseudoTotalValueLocked` remains available as a non-view call.
+    function _reserves(PoolId) internal pure override returns (uint256, uint256) {
+        revert HookStatsNotSupported();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    function _supportsHookStats() internal pure override returns (bool) {
+        return false;
+    }
+
+    /// @inheritdoc BaseAggregatorHook
     /// @dev Uses call (not staticcall) because Fluid's getPoolReserves internally calls getDexPricesAndExchangePrices
     ///      which performs state changes; staticcall would cause StateChangeDuringStaticCall and return zeros.
     function pseudoTotalValueLocked(PoolId poolId) external override returns (uint256 amount0, uint256 amount1) {

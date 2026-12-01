@@ -22,6 +22,10 @@ import {
 import {HookMiner} from "../../../src/utils/HookMiner.sol";
 import {IAggregatorHook} from "../../../src/aggregator-hooks/interfaces/IAggregatorHook.sol";
 
+import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+import {BaseAggregatorHook} from "../../../src/aggregator-hooks/BaseAggregatorHook.sol";
+
 contract FluidDexLiteAggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
 
@@ -338,5 +342,18 @@ contract FluidDexLiteAggregatorUnitTest is Test {
             SafePoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
             ""
         );
+    }
+
+    // ========== URC-3 / URC-4 ==========
+
+    /// @dev Fluid reserves are only readable through a non-view resolver, so the hook opts out of URC-3 stats while
+    ///      still implementing URC-4.
+    function test_urc_noHookStats() public {
+        assertTrue(hook.supportsInterface(type(IALFHook).interfaceId));
+        assertFalse(hook.supportsInterface(type(IHookStats).interfaceId));
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getReserves(poolKey);
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getEffectiveLiquidity(poolKey);
     }
 }

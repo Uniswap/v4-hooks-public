@@ -68,6 +68,13 @@ contract LitePSMAggregator is BaseAggregatorHook {
 
     /// @inheritdoc BaseAggregatorHook
     function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
+        return _reserves(poolId);
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev URC-3 accounting basis: the gem side is the gem held in the PSM's pocket; the stable side is the PSM's
+    ///      `buf` (pre-minted stable buffer, the capacity a gem sale can draw), not a token balance.
+    function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1) {
         PoolTokens storage tokens = poolIdToTokens[poolId];
         require(tokens.token0 != address(0), PoolDoesNotExist());
 

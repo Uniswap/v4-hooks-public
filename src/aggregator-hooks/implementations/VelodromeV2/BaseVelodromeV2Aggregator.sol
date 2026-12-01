@@ -68,7 +68,25 @@ abstract contract BaseVelodromeV2Aggregator is BaseAggregatorHook {
 
     /// @inheritdoc BaseAggregatorHook
     function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
+        return _reserves(poolId);
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1) {
         (amount0, amount1,) = IVelodromeV2Pool(_externalPool(poolId)).getReserves();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev Not live while the factory is paused: every pool it created rejects swaps.
+    function isLive() external view override returns (bool) {
+        return !IVelodromeV2PoolFactory(factory).isPaused();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev Measured at ~110k for the heaviest quotes (a near-total stable exact-out, solver plus search); the margin
+    ///      covers the solver's bisection fallback in nearly drained or extremely imbalanced pools.
+    function maxGas() external pure override returns (uint32) {
+        return 300_000;
     }
 
     /// @notice Number of pools initialized with this hook

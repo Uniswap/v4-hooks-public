@@ -17,6 +17,10 @@ contract MockAggregatorHook is BaseAggregatorHook {
     uint256 public mockQuoteReturn;
     uint256 public mockPseudoTVL0;
     uint256 public mockPseudoTVL1;
+    bool public mockQuoteReverts;
+    bool public mockQuoteBurnsGas;
+
+    error MockQuoteFailed();
 
     constructor(IPoolManager _manager, MockExternalLiqSource _source) BaseAggregatorHook(_manager, "Mock") {
         externalSource = _source;
@@ -26,12 +30,24 @@ contract MockAggregatorHook is BaseAggregatorHook {
         mockQuoteReturn = amount;
     }
 
+    function setMockQuoteReverts(bool reverts) external {
+        mockQuoteReverts = reverts;
+    }
+
+    function setMockQuoteBurnsGas(bool burns) external {
+        mockQuoteBurnsGas = burns;
+    }
+
     function setMockPseudoTVL(uint256 amount0, uint256 amount1) external {
         mockPseudoTVL0 = amount0;
         mockPseudoTVL1 = amount1;
     }
 
-    function pseudoTotalValueLocked(PoolId) external view override returns (uint256 amount0, uint256 amount1) {
+    function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
+        return _reserves(poolId);
+    }
+
+    function _reserves(PoolId) internal view override returns (uint256 amount0, uint256 amount1) {
         return (mockPseudoTVL0, mockPseudoTVL1);
     }
 
@@ -49,6 +65,13 @@ contract MockAggregatorHook is BaseAggregatorHook {
     }
 
     function _rawQuote(bool, int256, PoolId) internal view override returns (uint256) {
+        if (mockQuoteReverts) revert MockQuoteFailed();
+        if (mockQuoteBurnsGas) {
+            uint256 i;
+            while (true) {
+                ++i;
+            }
+        }
         return mockQuoteReturn;
     }
 }

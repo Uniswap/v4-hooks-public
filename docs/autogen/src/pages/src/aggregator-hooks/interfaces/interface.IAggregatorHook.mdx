@@ -5,7 +5,7 @@ description: "Interface for the AggregatorHook contract. An implemented aggregat
 
 # IAggregatorHook
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/aggregator-hooks/interfaces/IAggregatorHook.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c674e274ea98050e98c1a5fa6ba1bbe91022dd94/src/aggregator-hooks/interfaces/IAggregatorHook.sol)
 
 **Title:** IAggregatorHook
 
@@ -49,6 +49,13 @@ function quote(bool zeroToOne, int256 amountSpecified, PoolId poolId) external r
 ### pseudoTotalValueLocked
 
 Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the aggregated pool
+
+<i>
+
+A `view` for every hook that reports URC-3 stats (`getReserves` returns the same values). Not declared
+`view` here because some liquidity sources (Fluid) can only be read through non-view resolvers.
+
+</i>
 
 ```solidity
 function pseudoTotalValueLocked(PoolId poolId) external returns (uint256 amount0, uint256 amount1);
@@ -95,18 +102,28 @@ event TokenJarUpdated(address indexed tokenJar);
 
 ### HookSwap
 
+URC-2 swap event: the hook's fill, in pool token order, from the swapper's perspective (negative =
+paid by the swapper, positive = paid to the swapper), after the protocol fee
+
+<i>
+
+https://github.com/Uniswap/URCs/blob/main/URCs/urc-2.md. `swapFee` is the protocol fee rate applied by
+the hook, in pips.
+
+</i>
+
 ```solidity
-event HookSwap(PoolId indexed poolId, address indexed sender, int256 amount0, int256 amount1, uint24 swapFee);
+event HookSwap(PoolId indexed id, address indexed sender, int128 amount0, int128 amount1, uint24 swapFee);
 ```
 
 **Parameters**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| poolId | `PoolId` |  |
+| id | `PoolId` |  |
 | sender | `address` |  |
-| amount0 | `int256` |  |
-| amount1 | `int256` |  |
+| amount0 | `int128` |  |
+| amount1 | `int128` |  |
 | swapFee | `uint24` |  |
 
 ## Errors

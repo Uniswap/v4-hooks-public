@@ -158,6 +158,14 @@ contract UniswapV3Aggregator is BaseAggregatorHook, IUniswapV3SwapCallback {
 
     /// @inheritdoc BaseAggregatorHook
     function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
+        return _reserves(poolId);
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev URC-3 accounting basis: the external pool's token balances, which include uncollected LP and protocol
+    ///      fees and liquidity outside the current tick; effective liquidity reports the same values, so it overstates
+    ///      what a single swap can take at the current price.
+    function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1) {
         address poolAddr = poolIdToExternalPool[poolId];
         if (poolAddr == address(0)) revert PoolDoesNotExist();
         PoolKey storage poolKey = _canonicalPoolKeyByAddress[poolAddr];

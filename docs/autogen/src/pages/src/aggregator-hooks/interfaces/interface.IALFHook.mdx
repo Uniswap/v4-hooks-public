@@ -1,0 +1,131 @@
+---
+title: "IALFHook"
+description: "URC-4: router-facing Active Liquidity Framework interface for Uniswap v4 custom-accounting hooks"
+---
+
+# IALFHook
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c674e274ea98050e98c1a5fa6ba1bbe91022dd94/src/aggregator-hooks/interfaces/IALFHook.sol)
+
+**Title:** IALFHook
+
+URC-4: router-facing Active Liquidity Framework interface for Uniswap v4 custom-accounting hooks
+
+<i>
+
+https://github.com/Uniswap/URCs/blob/main/URCs/urc-4.md
+
+</i>
+
+## Functions
+
+<a id="getindicativequote-poolkey-bool-int256-bytes"></a>
+
+### getIndicativeQuote
+
+Get a non-binding indicative quote for routing
+
+```solidity
+function getIndicativeQuote(PoolKey calldata key, bool zeroForOne, int256 amountSpecified, bytes calldata hookData)
+        external
+        returns (uint256 quoteAmount);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` | The pool key |
+| zeroForOne | `bool` | Swap direction |
+| amountSpecified | `int256` | Negative = exact input, positive = exact output |
+| hookData | `bytes` | Empty bytes or a hook-specific payload |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| quoteAmount | `uint256` | For exact input, expected output. For exact output, expected input. |
+
+<a id="islive"></a>
+
+### isLive
+
+Whether the hook is generally live and accepting swaps
+
+```solidity
+function isLive() external view returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="maxgas"></a>
+
+### maxGas
+
+Declared maximum gas for getIndicativeQuote execution
+
+```solidity
+function maxGas() external view returns (uint32);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint32` |  |
+
+<a id="swaptoprice-poolkey-bool-int256-uint160-bytes"></a>
+
+### swapToPrice
+
+Simulate a swap up to a target price
+
+```solidity
+function swapToPrice(
+        PoolKey calldata key,
+        bool zeroForOne,
+        int256 amountSpecified,
+        uint160 sqrtPriceLimitX96,
+        bytes calldata hookData
+    ) external view returns (uint256 amountIn, uint256 amountOut);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` | The pool key |
+| zeroForOne | `bool` | Swap direction |
+| amountSpecified | `int256` | Negative = exact input, positive = exact output |
+| sqrtPriceLimitX96 | `uint160` | Target Q64.96 sqrt price |
+| hookData | `bytes` | Empty bytes or a hook-specific payload |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountIn | `uint256` | Input consumed, including fees |
+| amountOut | `uint256` | Output received |
+
+## Errors
+
+### MissingHookData
+
+The hook requires a `hookData` payload and none was given
+
+```solidity
+error MissingHookData();
+```
+
+### MalformedHookData
+
+The non-empty `hookData` cannot be interpreted by the hook
+
+```solidity
+error MalformedHookData();
+```
+

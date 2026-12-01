@@ -30,6 +30,8 @@ import {
     IV4AggregatorHookRuleset,
     AGGREGATOR_HOOK_RULESET_KEY
 } from "../protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
 
 contract UniswapXAggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
@@ -765,5 +767,48 @@ contract UniswapXAggregatorUnitTest is Test {
         vm.prank(address(policy));
         assertEq(hook.getProtocolFee(key), 0);
         assertEq(policy.computeFee(key), 0);
+    }
+
+    // ─────────────────────────── URC-3 / URC-4 ───────────────────────────
+
+    function test_urc_supportsInterface_noHookStats() public view {
+        assertTrue(hook.supportsInterface(type(IALFHook).interfaceId));
+        assertFalse(hook.supportsInterface(type(IHookStats).interfaceId));
+    }
+
+    function test_urc_getReserves_reverts() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        vm.expectRevert(UniswapXAggregator.TVLNotSupported.selector);
+        hook.getReserves(key);
+    }
+
+    function test_urc_indicativeQuote_missingHookData_reverts() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        vm.expectRevert(IALFHook.MissingHookData.selector);
+        hook.getIndicativeQuote(key, true, -1 ether, "");
+    }
+
+    function test_urc_indicativeQuote_malformedHookData_reverts() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        vm.expectRevert(IALFHook.MalformedHookData.selector);
+        hook.getIndicativeQuote(key, true, -1 ether, hex"deadbeef");
+    }
+
+    /// @dev The mock reactor's order bytes decode as a `SignedOrder` but are not a UniswapX order (no `OrderInfo`
+    ///      naming a reactor), so the payload is malformed; the capped `getReactor` keeps that cheap.
+    function test_urc_indicativeQuote_nonUniswapXOrder_malformed() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        bytes memory hookData = _order(address(tokenA), 100 ether, address(tokenB), 99 ether);
+        uint256 gasBefore = gasleft();
+        vm.expectRevert(IALFHook.MalformedHookData.selector);
+        hook.getIndicativeQuote(key, true, -99 ether, hookData);
+        assertLt(gasBefore - gasleft(), 1_000_000, "bounded gas");
+    }
+
+    /// @dev URC-4 `MissingHookData` takes precedence over the zero-amount shortcut.
+    function test_urc_indicativeQuote_zeroAmount_missingHookData_reverts() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        vm.expectRevert(IALFHook.MissingHookData.selector);
+        hook.getIndicativeQuote(key, true, 0, "");
     }
 }

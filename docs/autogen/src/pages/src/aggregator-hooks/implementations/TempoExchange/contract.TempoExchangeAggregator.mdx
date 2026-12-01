@@ -5,7 +5,7 @@ description: "Singleton Uniswap V4 hook that aggregates liquidity from Tempo's e
 
 # TempoExchangeAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/aggregator-hooks/implementations/TempoExchange/TempoExchangeAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c674e274ea98050e98c1a5fa6ba1bbe91022dd94/src/aggregator-hooks/implementations/TempoExchange/TempoExchangeAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -123,6 +123,14 @@ function _rawQuote(bool zeroToOne, int256 amountSpecified, PoolId poolId)
 
 Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the aggregated pool
 
+<i>
+
+Implementations that report URC-3 stats implement this as a `view` returning `_reserves(poolId)`; those
+whose source can only be read through non-view calls keep a non-view implementation and opt out of URC-3
+(see `_supportsHookStats`).
+
+</i>
+
 ```solidity
 function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1);
 ```
@@ -139,6 +147,37 @@ function pseudoTotalValueLocked(PoolId poolId) external view override returns (u
 | ---- | ---- | ----------- |
 | amount0 | `uint256` | The amount of token0 in the aggregated pool |
 | amount1 | `uint256` | The amount of token1 in the aggregated pool |
+
+<a id="_reserves-poolid"></a>
+
+### _reserves
+
+The external liquidity source's reserves for `poolId`, in the V4 pool's token order
+
+<i>
+
+URC-3 accounting basis: the Tempo exchange precompile's total balance of each token. The exchange is
+one shared venue, so this covers every pair and order book holding the token and overstates what this
+pool alone can fill; `getIndicativeQuote` is the authoritative signal for a given size.
+
+</i>
+
+```solidity
+function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amount0 | `uint256` |  |
+| amount1 | `uint256` |  |
 
 <a id="_beforeinitialize-address-poolkey-uint160"></a>
 
