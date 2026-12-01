@@ -802,4 +802,13 @@ contract FluidDexT1AggregatorUnitTest is Test {
         vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
         hook.getEffectiveLiquidity(poolKey);
     }
+
+    /// @dev `isLive` follows Fluid's swap-and-arbitrage pause (bit 255 of `dexVariables2`), and ignores other bits.
+    function test_urc_isLive_followsSwapAndArbitragePause() public {
+        assertTrue(hook.isLive(), "live by default");
+        mockPool.setSwapAndArbitragePaused(true);
+        assertFalse(hook.isLive(), "paused");
+        mockPool.setSwapAndArbitragePaused(false);
+        assertTrue(hook.isLive(), "unpaused");
+    }
 }

@@ -5,7 +5,7 @@ description: "Interface for the Fluid DEX T1 pool (colloquially Fluid DEX v1)"
 
 # IFluidDexT1
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/aggregator-hooks/implementations/FluidDexT1/interfaces/IFluidDexT1.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/8837cba03996d89f9779bbdf680873d70dd8e50c/src/aggregator-hooks/implementations/FluidDexT1/interfaces/IFluidDexT1.sol)
 
 **Title:** IFluidDexT1
 
@@ -136,6 +136,28 @@ function swapOutWithCallback(bool swap0to1_, uint256 amountOut_, uint256 amountI
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | amountIn_ | `uint256` | The amount of input tokens used for the swap |
+
+<a id="readfromstorage-bytes32"></a>
+
+### readFromStorage
+
+Reads a raw storage slot of the pool
+
+```solidity
+function readFromStorage(bytes32 slot_) external view returns (uint256 result_);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| slot_ | `bytes32` | The storage slot |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| result_ | `uint256` | The slot's value |
 
 ## Structs
 

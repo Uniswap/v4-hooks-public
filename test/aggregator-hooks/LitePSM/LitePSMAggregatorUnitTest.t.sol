@@ -515,4 +515,22 @@ contract LitePSMAggregatorUnitTest is Test {
             "indicative quote"
         );
     }
+
+    /// @dev `isLive` is false only when both `sellGem` (`tin`) and `buyGem` (`tout`) are halted; with one direction
+    ///      halted the other still swaps, and the halted direction quotes `0`.
+    function test_urc_isLive_onlyWhenBothDirectionsHalted() public {
+        uint256 halted = type(uint256).max;
+        assertTrue(hook.isLive(), "live by default");
+
+        psm.setTin(halted);
+        assertTrue(hook.isLive(), "only sellGem halted");
+        bool sellGem = _isUsdcCurrency0();
+        assertEq(hook.getIndicativeQuote(poolKey, sellGem, -int256(SWAP_USDC), ""), 0, "halted direction quotes 0");
+
+        psm.setTout(halted);
+        assertFalse(hook.isLive(), "both halted");
+
+        psm.setTin(0);
+        assertTrue(hook.isLive(), "only buyGem halted");
+    }
 }

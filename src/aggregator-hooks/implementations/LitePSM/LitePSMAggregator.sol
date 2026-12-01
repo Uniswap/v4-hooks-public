@@ -24,6 +24,8 @@ contract LitePSMAggregator is BaseAggregatorHook {
     using SafeERC20 for IERC20;
 
     uint256 private constant WAD = 1e18;
+    /// @dev The value of `tin` / `tout` at which the PSM halts `sellGem` / `buyGem` (`DssLitePsm.HALTED`)
+    uint256 private constant HALTED = type(uint256).max;
 
     /// @notice The LitePSM (or LitePSMWrapper) contract
     ILitePSM public immutable litePSM;
@@ -64,6 +66,13 @@ contract LitePSMAggregator is BaseAggregatorHook {
         gemToken = _litePSM.gem();
         stableToken = _stableToken;
         to18ConversionFactor = _litePSM.to18ConversionFactor();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev Not live only when both directions are halted (`tin == tout == HALTED`). With one direction halted the
+    ///      hook still swaps the other; quotes for the halted direction return `0`.
+    function isLive() external view override returns (bool) {
+        return litePSM.tin() != HALTED || litePSM.tout() != HALTED;
     }
 
     /// @inheritdoc BaseAggregatorHook

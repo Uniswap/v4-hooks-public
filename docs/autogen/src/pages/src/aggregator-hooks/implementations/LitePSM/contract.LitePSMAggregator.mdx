@@ -5,7 +5,7 @@ description: "Singleton Uniswap V4 hook that routes gem ↔ stable swaps through
 
 # LitePSMAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/577fb48e81fb266478466d88eecb0243a60305bb/src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/8837cba03996d89f9779bbdf680873d70dd8e50c/src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -30,6 +30,18 @@ tin  = fee on gem→stable (sellGem); tout = fee on stable→gem (buyGem). Both 
 
 ```solidity
 uint256 private constant WAD = 1e18;
+```
+
+### HALTED
+
+<i>
+
+The value of `tin` / `tout` at which the PSM halts `sellGem` / `buyGem` (`DssLitePsm.HALTED`)
+
+</i>
+
+```solidity
+uint256 private constant HALTED = type(uint256).max;
 ```
 
 ### litePSM
@@ -106,6 +118,29 @@ constructor(IPoolManager _manager, ILitePSM _litePSM, address _stableToken)
 | _manager | `IPoolManager` | The Uniswap V4 PoolManager contract |
 | _litePSM | `ILitePSM` | The LitePSM or LitePSMWrapper contract |
 | _stableToken | `address` | The stable token address — USDS for LitePSMWrapper, DAI for LitePSM-DAI-USDC (18 decimals) |
+
+<a id="islive"></a>
+
+### isLive
+
+Whether the hook is generally live and accepting swaps
+
+<i>
+
+Not live only when both directions are halted (`tin == tout == HALTED`). With one direction halted the
+hook still swaps the other; quotes for the halted direction return `0`.
+
+</i>
+
+```solidity
+function isLive() external view override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
 
 <a id="pseudototalvaluelocked-poolid"></a>
 
