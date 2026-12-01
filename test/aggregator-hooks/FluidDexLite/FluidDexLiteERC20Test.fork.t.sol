@@ -338,4 +338,39 @@ contract FluidDexLiteERC20ForkedTest is Test {
     }
 
     receive() external payable {}
+
+    // ─────────────────────────── URC-4 isLive ───────────────────────────
+
+    /// @dev Fluid deprecated the mainnet DEX Lite dexes between blocks 25917875 and 25940000 (September 2026) by
+    ///      zeroing their `_dexVariables`. Override with FLUID_DEX_LITE_DEPRECATED_BLOCK for another dex.
+    uint256 internal constant DEFAULT_DEPRECATED_BLOCK = 25_940_000;
+
+    /// @dev Ground truth from DEX Lite itself: a direct `swapSingle` reverts `DexNotInitialized(dexId)` only while the
+    ///      dex has no state (otherwise it fails later, on the token transfer).
+    function _dexRejectsSwapsAsUninitialized() internal returns (bool) {
+        IFluidDexLite.DexKey memory key =
+            IFluidDexLite.DexKey({token0: token0Address, token1: token1Address, salt: dexSalt});
+        (bool ok, bytes memory ret) = address(fluidDexLite)
+            .call(
+                abi.encodeCall(
+                    IFluidDexLite.swapSingle, (key, true, -int256(swapAmount0), 0, address(this), false, "", "")
+                )
+            );
+        bytes32 dexId = bytes32(bytes8(keccak256(abi.encode(key))));
+        return !ok && keccak256(ret) == keccak256(abi.encodeWithSignature("DexNotInitialized(bytes32)", dexId));
+    }
+
+    /// @dev `isLive` agrees with DEX Lite at the fork block and after Fluid's real deprecation: the hook reads the
+    ///      same `_dexVariables` entry the swap checks, so this pins the mapping slot and key against the deployment.
+    function test_isLive_matchesDexState() public {
+        assertEq(hook.isLive(), !_dexRejectsSwapsAsUninitialized(), "fork block");
+
+        vm.makePersistent(address(hook));
+        vm.rollFork(vm.envOr("FLUID_DEX_LITE_DEPRECATED_BLOCK", DEFAULT_DEPRECATED_BLOCK));
+        bool deprecated = _dexRejectsSwapsAsUninitialized();
+        assertEq(hook.isLive(), !deprecated, "after Fluid's deprecation");
+        if (fluidDexLiteAddress == 0xBbcb91440523216e2b87052A99F69c604A7b6e00) {
+            assertTrue(deprecated, "mainnet dex deprecated");
+        }
+    }
 }
