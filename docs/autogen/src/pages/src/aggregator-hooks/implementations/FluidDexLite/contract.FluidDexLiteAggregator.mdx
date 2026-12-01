@@ -5,7 +5,7 @@ description: "Uniswap V4 hook that aggregates liquidity from Fluid DEX Lite pool
 
 # FluidDexLiteAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b0935d459f4fc5b31413dc737de89e776cfa2cd4/src/aggregator-hooks/implementations/FluidDexLite/FluidDexLiteAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/7dccc40b3f0a6bb0ec0f49d2bcec91edd65dc488/src/aggregator-hooks/implementations/FluidDexLite/FluidDexLiteAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook), [IFluidDexLiteCallback](/src/aggregator-hooks/implementations/FluidDexLite/interfaces/interface.IFluidDexLiteCallback)
 
@@ -53,6 +53,14 @@ address private constant FLUID_NATIVE_CURRENCY = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeE
 
 ```solidity
 bytes32 private constant INFLIGHT_SLOT = 0x60d3e47259b598a408c0f35a2690d6e03fbf8cbc79ab359d5d81f5f451a5750e;
+```
+
+### DEX_VARIABLES_MAPPING_SLOT
+
+Storage slot of DEX Lite's `_dexVariables` mapping (`mapping(bytes8 dexId => uint256)`)
+
+```solidity
+uint256 private constant DEX_VARIABLES_MAPPING_SLOT = 2;
 ```
 
 ## State Variables
@@ -188,6 +196,30 @@ Whether the hook reports URC-3 stats (advertised through ERC-165)
 
 ```solidity
 function _supportsHookStats() internal pure override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="islive"></a>
+
+### isLive
+
+Whether the hook is generally live and accepting swaps
+
+<i>
+
+Not live while the dex's `_dexVariables` entry is zero: every swap then reverts `DexNotInitialized`. Fluid
+deprecated the mainnet DEX Lite dexes in September 2026 by zeroing these entries. Also `false` before this
+hook's pool is initialized (no `dexKey` yet).
+
+</i>
+
+```solidity
+function isLive() external view override returns (bool);
 ```
 
 **Returns**

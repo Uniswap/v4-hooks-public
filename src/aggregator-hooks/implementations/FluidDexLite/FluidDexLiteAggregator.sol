@@ -96,6 +96,18 @@ contract FluidDexLiteAggregator is BaseAggregatorHook, IFluidDexLiteCallback {
         return false;
     }
 
+    /// @notice Storage slot of DEX Lite's `_dexVariables` mapping (`mapping(bytes8 dexId => uint256)`)
+    uint256 private constant DEX_VARIABLES_MAPPING_SLOT = 2;
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev Not live while the dex's `_dexVariables` entry is zero: every swap then reverts `DexNotInitialized`. Fluid
+    ///      deprecated the mainnet DEX Lite dexes in September 2026 by zeroing these entries. Also `false` before this
+    ///      hook's pool is initialized (no `dexKey` yet).
+    function isLive() external view override returns (bool) {
+        bytes8 dexId = bytes8(keccak256(abi.encode(dexKey)));
+        return fluidDexLite.readFromStorage(keccak256(abi.encode(dexId, DEX_VARIABLES_MAPPING_SLOT))) != 0;
+    }
+
     /// @inheritdoc BaseAggregatorHook
     function pseudoTotalValueLocked(PoolId poolId) external override returns (uint256 amount0, uint256 amount1) {
         if (PoolId.unwrap(poolId) != PoolId.unwrap(localPoolId)) revert PoolDoesNotExist();

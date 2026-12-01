@@ -16,6 +16,7 @@ import {MockV4FeeAdapter} from "../mocks/MockV4FeeAdapter.sol";
 import {SafePoolSwapTest} from "../shared/SafePoolSwapTest.sol";
 import {MockFluidDexLite, ReentrancyAttacker, UnauthorizedCallbackCaller} from "./mocks/MockFluidDexLite.sol";
 import {MockFluidDexLiteResolver} from "./mocks/MockFluidDexLiteResolver.sol";
+import {IFluidDexLite} from "../../../src/aggregator-hooks/implementations/FluidDexLite/interfaces/IFluidDexLite.sol";
 import {
     FluidDexLiteAggregator
 } from "../../../src/aggregator-hooks/implementations/FluidDexLite/FluidDexLiteAggregator.sol";
@@ -355,5 +356,22 @@ contract FluidDexLiteAggregatorUnitTest is Test {
         hook.getReserves(poolKey);
         vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
         hook.getEffectiveLiquidity(poolKey);
+    }
+
+    /// @dev `isLive` reads the dex's entry in DEX Lite's `_dexVariables` mapping (slot 2, keyed by
+    ///      `bytes8(keccak256(abi.encode(dexKey)))`): live while it is non-zero, as the swap requires.
+    function test_urc_isLive_followsDexVariables() public {
+        (address t0, address t1, bytes32 salt) = hook.dexKey();
+        bytes8 dexId = bytes8(keccak256(abi.encode(IFluidDexLite.DexKey({token0: t0, token1: t1, salt: salt}))));
+        bytes32 slot = keccak256(abi.encode(dexId, uint256(2)));
+
+        assertFalse(hook.isLive(), "no dex state");
+        mockDex.setStorageAt(slot, 1);
+        assertTrue(hook.isLive(), "initialized dex");
+        mockDex.setStorageAt(slot, 0);
+        assertFalse(hook.isLive(), "deprecated dex (zeroed)");
+
+        mockDex.setStorageAt(keccak256(abi.encode(dexId, uint256(1))), 1);
+        assertFalse(hook.isLive(), "another slot does not count");
     }
 }

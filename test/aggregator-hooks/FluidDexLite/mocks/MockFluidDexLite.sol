@@ -50,6 +50,17 @@ contract MockFluidDexLite is IFluidDexLite {
 
     error SwapSingleRevert();
 
+    /// @dev Raw storage exposed through `readFromStorage`, as Fluid's DEX Lite does
+    mapping(bytes32 => uint256) public storageAt;
+
+    function setStorageAt(bytes32 slot_, uint256 value_) external {
+        storageAt[slot_] = value_;
+    }
+
+    function readFromStorage(bytes32 slot_) external view override returns (uint256) {
+        return storageAt[slot_];
+    }
+
     function setReturnSwapSingle(uint256 amount) external {
         returnSwapSingle = amount;
     }
