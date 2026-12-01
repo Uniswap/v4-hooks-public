@@ -5,7 +5,7 @@ description: "Uniswap V4 hook whose \"liquidity source\" is a single UniswapX or
 
 # UniswapXAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/577fb48e81fb266478466d88eecb0243a60305bb/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/619a2122475b8f0c9d3ba33a4e0ca2992dd57637/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
 
 **Inherits:** [BaseHookDataAggregator](/src/aggregator-hooks/abstract.BaseHookDataAggregator), IReactorCallback
 
@@ -252,7 +252,8 @@ Prices an indicative quote, returning `0` when the swap cannot be priced
 Unlike `quoteWithHookData`, checks the order against the pool and direction: the order's input token must
 be the swapper's output currency (`OrderInputMismatch`) and its output token the swapper's input currency
 (`OrderOutputMismatch`), as the fill requires. An order the reactor cannot resolve (expired, filled, bad
-signature, unfunded) or amounts it cannot serve return `0`.
+signature, unfunded maker) is an invalid or stale payload, so the reactor's error is re-raised, as URC-4
+asks; an amount the order cannot serve returns `0`.
 
 </i>
 

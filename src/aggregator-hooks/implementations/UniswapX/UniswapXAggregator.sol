@@ -177,7 +177,8 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     /// @dev Unlike `quoteWithHookData`, checks the order against the pool and direction: the order's input token must
     ///      be the swapper's output currency (`OrderInputMismatch`) and its output token the swapper's input currency
     ///      (`OrderOutputMismatch`), as the fill requires. An order the reactor cannot resolve (expired, filled, bad
-    ///      signature, unfunded) or amounts it cannot serve return `0`.
+    ///      signature, unfunded maker) is an invalid or stale payload, so the reactor's error is re-raised, as URC-4
+    ///      asks; an amount the order cannot serve returns `0`.
     function _indicativeQuote(
         PoolKey calldata key,
         PoolId poolId,
@@ -191,7 +192,11 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
         try orderQuoter.quote(order.order, order.sig) returns (ResolvedOrder memory r) {
             resolved = r;
         } catch (bytes memory reason) {
-            return _quoteFailed(reason, gasBefore);
+            // Out of gas reverts `QuoteOutOfGas`; any other failure is the order's own, so re-raise it.
+            _quoteFailed(reason, gasBefore);
+            assembly ("memory-safe") {
+                revert(add(reason, 0x20), mload(reason))
+            }
         }
 
         (Currency swapperIn, Currency swapperOut) =

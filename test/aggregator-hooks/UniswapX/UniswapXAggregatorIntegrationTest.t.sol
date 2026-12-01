@@ -467,8 +467,22 @@ contract UniswapXAggregatorIntegrationTest is Test, DeployPermit2 {
         hook.getIndicativeQuote(key, !zeroForOne, -int256(outAmt), hookData);
     }
 
-    /// @dev An order the reactor cannot resolve (maker unfunded) or an amount it cannot serve is "no quote" (0).
-    function test_urc_indicativeQuote_unservable_returnsZero() public {
+    /// @dev An amount the order cannot serve is "no quote" (0).
+    function test_urc_indicativeQuote_unservableAmount_returnsZero() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(inAmt);
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt / 2), hookData), 0, "input below the order");
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, int256(inAmt + 1), hookData), 0, "output above the order");
+    }
+
+    /// @dev An order the reactor cannot resolve is an invalid payload: URC-4 asks for a revert, not a 0 quote.
+    function test_urc_indicativeQuote_unfundedMaker_reverts() public {
         uint256 inAmt = 100 ether;
         uint256 outAmt = 99 ether;
         PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
@@ -476,10 +490,24 @@ contract UniswapXAggregatorIntegrationTest is Test, DeployPermit2 {
             _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
         bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
 
-        assertEq(hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt), hookData), 0, "unfunded maker");
+        vm.expectRevert();
+        hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt), hookData);
+    }
 
+    /// @dev An expired order is a stale payload: Permit2's `SignatureExpired` is re-raised.
+    function test_urc_indicativeQuote_expiredOrder_revertsSignatureExpired() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
         _fundMaker(inAmt);
-        assertEq(hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt / 2), hookData), 0, "input below the order");
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        uint256 deadline = block.timestamp + 1000;
+        vm.warp(deadline + 1);
+        vm.expectRevert(abi.encodeWithSignature("SignatureExpired(uint256)", deadline));
+        hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt), hookData);
     }
 
     /// @dev An order for a different reactor could never be filled by this hook.
