@@ -17,7 +17,6 @@ import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {DeltaResolver} from "@uniswap/v4-periphery/src/base/DeltaResolver.sol";
 import {IAggregatorHook} from "./interfaces/IAggregatorHook.sol";
 import {ProtocolFees} from "./ProtocolFees.sol";
-import {IFeeClassifiedHook} from "@protocol-fees/interfaces/IFeeClassifiedHook.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {
     AGGREGATOR_HOOK_RULESET_KEY,
@@ -32,7 +31,6 @@ import {
 ///      `getProtocolFee`, which forwards to the aggregator hook ruleset of the policy.
 abstract contract BaseAggregatorHook is
     IAggregatorHook,
-    IFeeClassifiedHook,
     IV4ProtocolFeeRuleset,
     IERC165,
     ProtocolFees,
@@ -102,11 +100,6 @@ abstract contract BaseAggregatorHook is
         permissions.beforeSwapReturnDelta = true;
         permissions.beforeInitialize = true;
         permissions.beforeAddLiquidity = true;
-    }
-
-    /// @inheritdoc IFeeClassifiedHook
-    function protocolFeeFlags() external view virtual override returns (uint256) {
-        return 1 << 11;
     }
 
     /// @inheritdoc IV4ProtocolFeeRuleset

@@ -88,10 +88,6 @@ contract LitePSMAggregator is BaseAggregatorHook {
         }
     }
 
-    function protocolFeeFlags() external pure override returns (uint256) {
-        return 1 << 12;
-    }
-
     /// @inheritdoc BaseAggregatorHook
     /// @dev LitePSM pools have no protocol fee, so the hook does not forward to the aggregator hook ruleset. The fee
     ///      stays zero even if the default fee of the policy changes, which the hook would otherwise multiply by
