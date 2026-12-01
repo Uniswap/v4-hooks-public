@@ -5,7 +5,7 @@ description: "Uniswap V4 hook whose \"liquidity source\" is a single UniswapX or
 
 # UniswapXAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/8c4ad467c3487efd3537025aa53c79bd9c4b0b40/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/a7e6f81df2fe3b4568624c82022349597b5cd333/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
 
 **Inherits:** [BaseHookDataAggregator](/src/aggregator-hooks/abstract.BaseHookDataAggregator), IReactorCallback
 
@@ -45,19 +45,16 @@ for each pool that should use it.
 
 Routing-style quoting (no hookData) is unsupported: `quote`/`_rawQuote`/`pseudoTotalValueLocked` revert
 because the order is only known at swap time. Use `quoteWithHookData`, which resolves the supplied order
-via UniswapX's OrderQuoter (note: not a view — see `_rawQuoteWithHookData`).
+through the reactor with this hook as the filler (note: not a view — see `_rawQuoteWithHookData`).
 
 </i>
 
 <i>
 
-Quotes (`quoteWithHookData`, `getIndicativeQuote`) resolve the order through UniswapX's `OrderQuoter`, so
-the reactor sees the quoter, not this hook, as the filler. Rules that depend on the filler can then make a
-quote differ from the fill. During an order's exclusivity window with this hook as the exclusive filler, the
-quote applies the exclusivity override (overstating what the V4 swapper pays), or reverts
-`NoExclusiveOverride` when the override is zero, while the fill goes through at the order's amounts. An
-`additionalValidationContract` that restricts fillers can likewise reject a quote the hook could fill.
-Fills are unaffected.
+Quotes (`quoteWithHookData`, `getIndicativeQuote`) resolve the order with this hook as the filler, as a
+fill does (`resolveAsFiller`): the hook calls the reactor in a quoting mode in which `reactorCallback`
+reverts with the resolved order. Filler-dependent rules (exclusivity and its override, a validation
+contract that restricts fillers) therefore give the quote the same amounts as the fill.
 
 </i>
 
@@ -88,7 +85,8 @@ address public immutable weth;
 
 ### orderQuoter
 
-Lens used to resolve an order (Dutch decay applied) into its current input/output amounts
+UniswapX lens; the hook uses only its `getReactor` to validate indicative-quote `hookData` (orders are
+resolved with this hook as the filler, see `resolveAsFiller`)
 
 ```solidity
 OrderQuoter public immutable orderQuoter;
@@ -110,6 +108,12 @@ bytes32 private constant RESOLVED_INPUT_SLOT = 0xb118917dbd5ff3662ea80ab603cec99
 
 ```solidity
 bytes32 private constant RESOLVED_OUTPUT_SLOT = 0xc5b5e49dc52e02802787e6d9f0f9a1f57867b6b3c54b85bf17b6914c521972d2;
+```
+
+### QUOTING_SLOT
+
+```solidity
+bytes32 private constant QUOTING_SLOT = 0x07286601d770c868a95b7cc1919a61f4762928362b0886ba821846ffae4f2463;
 ```
 
 ### MAX_INT128
@@ -195,12 +199,12 @@ Returns the raw quote for a swap whose behaviour depends on `hookData`, without 
 
 <i>
 
-Resolves the order in `hookData` (Dutch decay applied) via the OrderQuoter and returns the amount on
-the side opposite `amountSpecified`. WARNING: the order fully determines both amounts, so `zeroToOne`
+Resolves the order in `hookData` (Dutch decay applied) with this hook as the filler (`_resolve`) and
+returns the amount on the side opposite `amountSpecified`. WARNING: the order fully determines both amounts, so `zeroToOne`
 and `poolId` are ignored — quoting the wrong pool or direction still returns an answer; callers must
-pass the pool/direction they intend to swap. NOTE: like UniswapX's OrderQuoter this is NOT a view —
-it calls the reactor (pulling the maker's input via Permit2 before rolling back), so it requires a
-funded, approved, validly-signed order and cannot be `staticcall`-ed.
+pass the pool/direction they intend to swap. NOTE: this is NOT a view — it calls the reactor (pulling
+the maker's input via Permit2 before rolling back), so it requires a funded, approved, validly-signed
+order and cannot be `staticcall`-ed. A reactor or Permit2 error is re-raised.
 
 </i>
 
@@ -295,6 +299,61 @@ function _indicativeQuote(
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `uint256` |  |
 
+<a id="resolveasfiller-signedorder"></a>
+
+### resolveAsFiller
+
+Resolves `order` with this hook as the filler and reverts with the result (`OrderResolved`)
+
+<i>
+
+The quote paths call this through `this` (see `_resolve`), so the reactor applies the same
+filler-dependent rules as a fill: exclusivity and its override, and any validation contract. It sets the
+quoting flag and calls `executeWithCallback`; the reactor validates the order, pulls the maker's input to
+this hook through Permit2 and calls `reactorCallback`, which reverts `OrderResolved` while quoting. The call
+therefore always reverts, rolling back the transfer and the flag. Reverts `Reentrancy` during a fill.
+
+</i>
+
+```solidity
+function resolveAsFiller(SignedOrder calldata order) external;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| order | `SignedOrder` |  |
+
+<a id="_resolve-signedorder"></a>
+
+### _resolve
+
+The order resolved with this hook as the filler
+
+<i>
+
+Out of gas reverts `QuoteOutOfGas`; any other failure (expired, filled, bad signature, unfunded maker,
+exclusivity without an override) is the order's own and is re-raised.
+
+</i>
+
+```solidity
+function _resolve(SignedOrder memory order) internal returns (ResolvedOrder memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| order | `SignedOrder` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `ResolvedOrder` |  |
+
 <a id="reactorcallback-resolvedorder-bytes"></a>
 
 ### reactorCallback
@@ -305,6 +364,7 @@ Called by the reactor during the execution of an order
 
 Called by the reactor mid-execution. Sources the order's output from the PoolManager (the V4
 swapper's input), converting between native ETH and WETH as needed.
+While quoting (inside `resolveAsFiller`), it only reverts `OrderResolved` with the resolved order.
 
 </i>
 
@@ -725,4 +785,18 @@ error TVLNotSupported();
 ```solidity
 error OrderReactorMismatch();
 ```
+
+### OrderResolved
+
+Carries the order the reactor resolved with this hook as the filler out of `resolveAsFiller`
+
+```solidity
+error OrderResolved(ResolvedOrder order);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| order | `ResolvedOrder` |  |
 

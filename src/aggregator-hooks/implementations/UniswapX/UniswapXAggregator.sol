@@ -39,14 +39,11 @@ import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 ///         for each pool that should use it.
 /// @dev    Routing-style quoting (no hookData) is unsupported: `quote`/`_rawQuote`/`pseudoTotalValueLocked` revert
 ///         because the order is only known at swap time. Use `quoteWithHookData`, which resolves the supplied order
-///         via UniswapX's OrderQuoter (note: not a view — see `_rawQuoteWithHookData`).
-/// @dev    Quotes (`quoteWithHookData`, `getIndicativeQuote`) resolve the order through UniswapX's `OrderQuoter`, so
-///         the reactor sees the quoter, not this hook, as the filler. Rules that depend on the filler can then make a
-///         quote differ from the fill. During an order's exclusivity window with this hook as the exclusive filler, the
-///         quote applies the exclusivity override (overstating what the V4 swapper pays), or reverts
-///         `NoExclusiveOverride` when the override is zero, while the fill goes through at the order's amounts. An
-///         `additionalValidationContract` that restricts fillers can likewise reject a quote the hook could fill.
-///         Fills are unaffected.
+///         through the reactor with this hook as the filler (note: not a view — see `_rawQuoteWithHookData`).
+/// @dev    Quotes (`quoteWithHookData`, `getIndicativeQuote`) resolve the order with this hook as the filler, as a
+///         fill does (`resolveAsFiller`): the hook calls the reactor in a quoting mode in which `reactorCallback`
+///         reverts with the resolved order. Filler-dependent rules (exclusivity and its override, a validation
+///         contract that restricts fillers) therefore give the quote the same amounts as the fill.
 /// @dev    Pools using this hook are not subject to a protocol fee: `getProtocolFee` returns 0 rather than forwarding
 ///         to the policy's aggregator hook ruleset.
 contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
@@ -58,7 +55,8 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     IReactor public immutable reactor;
     /// @notice The canonical wrapped-native token, used to bridge V4 native ETH and order WETH
     address public immutable weth;
-    /// @notice Lens used to resolve an order (Dutch decay applied) into its current input/output amounts
+    /// @notice UniswapX lens; the hook uses only its `getReactor` to validate indicative-quote `hookData` (orders are
+    ///         resolved with this hook as the filler, see `resolveAsFiller`)
     OrderQuoter public immutable orderQuoter;
 
     // Unique, fixed transient-storage slots (EIP-1153), derived from namespaced labels so they are reproducible
@@ -70,6 +68,9 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     bytes32 private constant RESOLVED_INPUT_SLOT = 0xb118917dbd5ff3662ea80ab603cec995cb9a6b1dc1ad61eda6f03b34bbbfb660;
     // bytes32(uint256(keccak256("UniswapXAggregator.transient.resolvedOutput")) - 1)
     bytes32 private constant RESOLVED_OUTPUT_SLOT = 0xc5b5e49dc52e02802787e6d9f0f9a1f57867b6b3c54b85bf17b6914c521972d2;
+    // The quoting flag, set only inside `resolveAsFiller` (which always reverts, so it never outlives that call).
+    // bytes32(uint256(keccak256("UniswapXAggregator.transient.quoting")) - 1)
+    bytes32 private constant QUOTING_SLOT = 0x07286601d770c868a95b7cc1919a61f4762928362b0886ba821846ffae4f2463;
 
     /// @dev Upper bound for order amounts. The V4 swap delta is an `int128`; the base reverts on a larger amount
     ///      (SafeCast), and validating both the order input and (summed) output against this bound first gives the
@@ -94,6 +95,8 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     error NativeTransferFailed();
     error TVLNotSupported();
     error OrderReactorMismatch();
+    /// @notice Carries the order the reactor resolved with this hook as the filler out of `resolveAsFiller`
+    error OrderResolved(ResolvedOrder order);
 
     /// @notice Emitted when the surplus between the V4 swap amount and the resolved order amount is
     ///         forwarded to the token jar
@@ -116,12 +119,12 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     }
 
     /// @inheritdoc BaseHookDataAggregator
-    /// @dev Resolves the order in `hookData` (Dutch decay applied) via the OrderQuoter and returns the amount on
-    ///      the side opposite `amountSpecified`. WARNING: the order fully determines both amounts, so `zeroToOne`
+    /// @dev Resolves the order in `hookData` (Dutch decay applied) with this hook as the filler (`_resolve`) and
+    ///      returns the amount on the side opposite `amountSpecified`. WARNING: the order fully determines both amounts, so `zeroToOne`
     ///      and `poolId` are ignored — quoting the wrong pool or direction still returns an answer; callers must
-    ///      pass the pool/direction they intend to swap. NOTE: like UniswapX's OrderQuoter this is NOT a view —
-    ///      it calls the reactor (pulling the maker's input via Permit2 before rolling back), so it requires a
-    ///      funded, approved, validly-signed order and cannot be `staticcall`-ed.
+    ///      pass the pool/direction they intend to swap. NOTE: this is NOT a view — it calls the reactor (pulling
+    ///      the maker's input via Permit2 before rolling back), so it requires a funded, approved, validly-signed
+    ///      order and cannot be `staticcall`-ed. A reactor or Permit2 error is re-raised.
     function _rawQuoteWithHookData(bool, int256 amountSpecified, PoolId, bytes calldata hookData)
         internal
         override
@@ -130,7 +133,7 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
         if (hookData.length == 0) revert NoOrderData();
         SignedOrder memory order = abi.decode(hookData, (SignedOrder));
 
-        ResolvedOrder memory resolved = orderQuoter.quote(order.order, order.sig);
+        ResolvedOrder memory resolved = _resolve(order);
 
         bytes4 failure;
         (amountUnspecified, failure) = _resolvedQuote(resolved, amountSpecified);
@@ -193,18 +196,7 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
         int256 amountSpecified,
         bytes calldata hookData
     ) internal override returns (uint256) {
-        SignedOrder memory order = abi.decode(hookData, (SignedOrder));
-        ResolvedOrder memory resolved;
-        uint256 gasBefore = gasleft();
-        try orderQuoter.quote(order.order, order.sig) returns (ResolvedOrder memory r) {
-            resolved = r;
-        } catch (bytes memory reason) {
-            // Out of gas reverts `QuoteOutOfGas`; any other failure is the order's own, so re-raise it.
-            _quoteFailed(reason, gasBefore);
-            assembly ("memory-safe") {
-                revert(add(reason, 0x20), mload(reason))
-            }
-        }
+        ResolvedOrder memory resolved = _resolve(abi.decode(hookData, (SignedOrder)));
 
         (Currency swapperIn, Currency swapperOut) =
             zeroForOne ? (key.currency0, key.currency1) : (key.currency1, key.currency0);
@@ -218,10 +210,54 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
         return _innerQuote(zeroForOne, amountSpecified, poolId, amountUnspecified);
     }
 
+    /// @notice Resolves `order` with this hook as the filler and reverts with the result (`OrderResolved`)
+    /// @dev The quote paths call this through `this` (see `_resolve`), so the reactor applies the same
+    ///      filler-dependent rules as a fill: exclusivity and its override, and any validation contract. It sets the
+    ///      quoting flag and calls `executeWithCallback`; the reactor validates the order, pulls the maker's input to
+    ///      this hook through Permit2 and calls `reactorCallback`, which reverts `OrderResolved` while quoting. The call
+    ///      therefore always reverts, rolling back the transfer and the flag. Reverts `Reentrancy` during a fill.
+    function resolveAsFiller(SignedOrder calldata order) external {
+        if (_getTransientInflight()) revert Reentrancy();
+        _setTransientResolved(QUOTING_SLOT, 1);
+        reactor.executeWithCallback(order, "");
+        // Unreachable: `reactorCallback` reverts while quoting.
+        revert ProhibitedEntry();
+    }
+
+    /// @notice The order resolved with this hook as the filler
+    /// @dev Out of gas reverts `QuoteOutOfGas`; any other failure (expired, filled, bad signature, unfunded maker,
+    ///      exclusivity without an override) is the order's own and is re-raised.
+    function _resolve(SignedOrder memory order) internal returns (ResolvedOrder memory) {
+        uint256 gasBefore = gasleft();
+        try this.resolveAsFiller(order) {
+            revert ProhibitedEntry();
+        } catch (bytes memory reason) {
+            if (reason.length >= 4 && bytes4(reason) == OrderResolved.selector) {
+                // Drop the selector in place and decode the error's argument.
+                assembly ("memory-safe") {
+                    let len := mload(reason)
+                    reason := add(reason, 4)
+                    mstore(reason, sub(len, 4))
+                }
+                return abi.decode(reason, (ResolvedOrder));
+            }
+            _quoteFailed(reason, gasBefore);
+            assembly ("memory-safe") {
+                revert(add(reason, 0x20), mload(reason))
+            }
+        }
+    }
+
     /// @inheritdoc IReactorCallback
     /// @dev Called by the reactor mid-execution. Sources the order's output from the PoolManager (the V4
     ///      swapper's input), converting between native ETH and WETH as needed.
+    ///      While quoting (inside `resolveAsFiller`), it only reverts `OrderResolved` with the resolved order.
     function reactorCallback(ResolvedOrder[] memory resolvedOrders, bytes memory callbackData) external override {
+        if (_getTransientResolved(QUOTING_SLOT) != 0) {
+            if (msg.sender != address(reactor)) revert UnauthorizedCaller();
+            if (resolvedOrders.length != 1) revert UnexpectedOrderCount();
+            revert OrderResolved(resolvedOrders[0]);
+        }
         if (!_getTransientInflight()) revert ProhibitedEntry();
         if (msg.sender != address(reactor)) revert UnauthorizedCaller();
         // `executeWithCallback` always resolves exactly one order; enforce it so a nonstandard reactor
@@ -375,7 +411,9 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
         PoolId,
         bytes calldata hookData
     ) internal override returns (uint256 amountSettle, uint256 amountTake, bool hasSettled) {
-        if (_getTransientInflight()) revert Reentrancy();
+        if (_getTransientInflight() || _getTransientResolved(QUOTING_SLOT) != 0) {
+            revert Reentrancy();
+        }
         if (hookData.length == 0) revert NoOrderData();
 
         SignedOrder memory order = abi.decode(hookData, (SignedOrder));
