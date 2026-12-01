@@ -40,6 +40,13 @@ import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 /// @dev    Routing-style quoting (no hookData) is unsupported: `quote`/`_rawQuote`/`pseudoTotalValueLocked` revert
 ///         because the order is only known at swap time. Use `quoteWithHookData`, which resolves the supplied order
 ///         via UniswapX's OrderQuoter (note: not a view — see `_rawQuoteWithHookData`).
+/// @dev    Quotes (`quoteWithHookData`, `getIndicativeQuote`) resolve the order through UniswapX's `OrderQuoter`, so
+///         the reactor sees the quoter, not this hook, as the filler. Rules that depend on the filler can then make a
+///         quote differ from the fill. During an order's exclusivity window with this hook as the exclusive filler, the
+///         quote applies the exclusivity override (overstating what the V4 swapper pays), or reverts
+///         `NoExclusiveOverride` when the override is zero, while the fill goes through at the order's amounts. An
+///         `additionalValidationContract` that restricts fillers can likewise reject a quote the hook could fill.
+///         Fills are unaffected.
 /// @dev    Pools using this hook are not subject to a protocol fee: `getProtocolFee` returns 0 rather than forwarding
 ///         to the policy's aggregator hook ruleset.
 contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {

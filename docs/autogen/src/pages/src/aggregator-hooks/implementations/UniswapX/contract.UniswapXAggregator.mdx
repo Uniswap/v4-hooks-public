@@ -5,7 +5,7 @@ description: "Uniswap V4 hook whose \"liquidity source\" is a single UniswapX or
 
 # UniswapXAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/337efe299ff3dce4347c4e7765c1b94a1721710c/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/8c4ad467c3487efd3537025aa53c79bd9c4b0b40/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
 
 **Inherits:** [BaseHookDataAggregator](/src/aggregator-hooks/abstract.BaseHookDataAggregator), IReactorCallback
 
@@ -46,6 +46,18 @@ for each pool that should use it.
 Routing-style quoting (no hookData) is unsupported: `quote`/`_rawQuote`/`pseudoTotalValueLocked` revert
 because the order is only known at swap time. Use `quoteWithHookData`, which resolves the supplied order
 via UniswapX's OrderQuoter (note: not a view — see `_rawQuoteWithHookData`).
+
+</i>
+
+<i>
+
+Quotes (`quoteWithHookData`, `getIndicativeQuote`) resolve the order through UniswapX's `OrderQuoter`, so
+the reactor sees the quoter, not this hook, as the filler. Rules that depend on the filler can then make a
+quote differ from the fill. During an order's exclusivity window with this hook as the exclusive filler, the
+quote applies the exclusivity override (overstating what the V4 swapper pays), or reverts
+`NoExclusiveOverride` when the override is zero, while the fill goes through at the order's amounts. An
+`additionalValidationContract` that restricts fillers can likewise reject a quote the hook could fill.
+Fills are unaffected.
 
 </i>
 
