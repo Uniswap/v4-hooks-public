@@ -46,7 +46,9 @@ src/aggregator-hooks/implementations/VelodromeV2/contract.VelodromeV2VolatileAgg
 src/aggregator-hooks/implementations/VelodromeV2/interfaces/interface.IVelodromeV2Pool.mdx
 src/aggregator-hooks/implementations/VelodromeV2/interfaces/interface.IVelodromeV2PoolFactory.mdx
 src/aggregator-hooks/interfaces/constants.IV4ProtocolFeeRuleset.mdx
+src/aggregator-hooks/interfaces/interface.IALFHook.mdx
 src/aggregator-hooks/interfaces/interface.IAggregatorHook.mdx
+src/aggregator-hooks/interfaces/interface.IHookStats.mdx
 src/aggregator-hooks/interfaces/interface.IV4FeePolicyRulesets.mdx
 src/aggregator-hooks/interfaces/interface.IV4ProtocolFeeRuleset.mdx
 src/aggregator-hooks/utils/library.AggregatorHookMiner.mdx

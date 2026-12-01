@@ -24,6 +24,7 @@ import {IAggregatorHook} from "../../src/aggregator-hooks/interfaces/IAggregator
 import {IHookStats} from "../../src/aggregator-hooks/interfaces/IHookStats.sol";
 import {IALFHook} from "../../src/aggregator-hooks/interfaces/IALFHook.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+import {IV4ProtocolFeeRuleset} from "../../src/aggregator-hooks/interfaces/IV4ProtocolFeeRuleset.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 
 contract BaseAggregatorHookUnitTest is Test {
@@ -548,6 +549,7 @@ contract BaseAggregatorHookUnitTest is Test {
         assertTrue(hook.supportsInterface(0x01ffc9a7), "ERC-165 id");
         assertTrue(hook.supportsInterface(type(IALFHook).interfaceId), "IALFHook");
         assertTrue(hook.supportsInterface(type(IHookStats).interfaceId), "IHookStats");
+        assertTrue(hook.supportsInterface(type(IV4ProtocolFeeRuleset).interfaceId), "IV4ProtocolFeeRuleset");
         assertFalse(hook.supportsInterface(0xffffffff), "0xffffffff");
         assertFalse(hook.supportsInterface(type(IAggregatorHook).interfaceId), "IAggregatorHook not advertised");
     }

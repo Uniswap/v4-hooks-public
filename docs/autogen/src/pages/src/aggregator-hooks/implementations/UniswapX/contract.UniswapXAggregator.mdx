@@ -5,7 +5,7 @@ description: "Uniswap V4 hook whose \"liquidity source\" is a single UniswapX or
 
 # UniswapXAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/f8391369da198d284b54538248d1a0c25a189e7f/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/577fb48e81fb266478466d88eecb0243a60305bb/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
 
 **Inherits:** [BaseHookDataAggregator](/src/aggregator-hooks/abstract.BaseHookDataAggregator), IReactorCallback
 
@@ -104,14 +104,26 @@ bytes32 private constant RESOLVED_OUTPUT_SLOT = 0xc5b5e49dc52e02802787e6d9f0f9a1
 
 <i>
 
-Upper bound for order amounts. The V4 swap delta is formed via `int128(uint128(amount))` in the
-base `_processAmounts`, so any amount above `int128.max` would silently sign-flip/truncate the
-delta. Both the order input and (summed) output are validated against this before being used.
+Upper bound for order amounts. The V4 swap delta is an `int128`; the base reverts on a larger amount
+(SafeCast), and validating both the order input and (summed) output against this bound first gives the
+quote and the fill the same descriptive errors.
 
 </i>
 
 ```solidity
 uint256 private constant MAX_INT128 = uint256(uint128(type(int128).max));
+```
+
+### GET_REACTOR_GAS
+
+<i>
+
+Gas cap for `OrderQuoter.getReactor` when validating indicative-quote `hookData`
+
+</i>
+
+```solidity
+uint256 private constant GET_REACTOR_GAS = 30_000;
 ```
 
 ## Functions
@@ -202,6 +214,74 @@ function _rawQuoteWithHookData(bool, int256 amountSpecified, PoolId, bytes calld
 | ---- | ---- | ----------- |
 | amountUnspecified | `uint256` |  |
 
+<a id="_resolvedquote-resolvedorder-int256"></a>
+
+### _resolvedQuote
+
+The V4 swap's unspecified amount for a resolved order, or the error the fill would revert with
+
+```solidity
+function _resolvedQuote(ResolvedOrder memory resolved, int256 amountSpecified)
+        internal
+        pure
+        returns (uint256 amountUnspecified, bytes4 failure);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| resolved | `ResolvedOrder` |  |
+| amountSpecified | `int256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountUnspecified | `uint256` | Exact-in: the order input the swapper receives; exact-out: the order output it pays |
+| failure | `bytes4` | Zero on success, else the selector of the error `_conductSwap`/`reactorCallback` would raise |
+
+<a id="_indicativequote-poolkey-poolid-bool-int256-bytes"></a>
+
+### _indicativeQuote
+
+Prices an indicative quote, returning `0` when the swap cannot be priced
+
+<i>
+
+Unlike `quoteWithHookData`, checks the order against the pool and direction: the order's input token must
+be the swapper's output currency (`OrderInputMismatch`) and its output token the swapper's input currency
+(`OrderOutputMismatch`), as the fill requires. An order the reactor cannot resolve (expired, filled, bad
+signature, unfunded) or amounts it cannot serve return `0`.
+
+</i>
+
+```solidity
+function _indicativeQuote(
+        PoolKey calldata key,
+        PoolId poolId,
+        bool zeroForOne,
+        int256 amountSpecified,
+        bytes calldata hookData
+    ) internal override returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` |  |
+| poolId | `PoolId` |  |
+| zeroForOne | `bool` |  |
+| amountSpecified | `int256` |  |
+| hookData | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
 <a id="reactorcallback-resolvedorder-bytes"></a>
 
 ### reactorCallback
@@ -234,19 +314,21 @@ Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the 
 
 <i>
 
-No persistent liquidity exists; TVL is undefined for an order-filling hook.
+Implementations that report URC-3 stats implement this as a `view` returning `_reserves(poolId)`; those
+whose source can only be read through non-view calls keep a non-view implementation and opt out of URC-3
+(see `_supportsHookStats`).
 
 </i>
 
 ```solidity
-function pseudoTotalValueLocked(PoolId) external pure override returns (uint256, uint256);
+function pseudoTotalValueLocked(PoolId poolId) external pure override returns (uint256, uint256);
 ```
 
 **Parameters**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| _ | `PoolId` | The pool ID of the UniswapV4 pool |
+| poolId | `PoolId` | The pool ID of the UniswapV4 pool |
 
 **Returns**
 
@@ -254,6 +336,98 @@ function pseudoTotalValueLocked(PoolId) external pure override returns (uint256,
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `uint256` | The amount of token0 in the aggregated pool |
 | &lt;none&gt; | `uint256` | The amount of token1 in the aggregated pool |
+
+<a id="_reserves-poolid"></a>
+
+### _reserves
+
+The external liquidity source's reserves for `poolId`, in the V4 pool's token order
+
+<i>
+
+No persistent liquidity exists; TVL is undefined for an order-filling hook, so `pseudoTotalValueLocked`
+reverts and the hook does not report URC-3 stats.
+
+</i>
+
+```solidity
+function _reserves(PoolId) internal pure override returns (uint256, uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_supportshookstats"></a>
+
+### _supportsHookStats
+
+Whether the hook reports URC-3 stats (advertised through ERC-165)
+
+```solidity
+function _supportsHookStats() internal pure override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_checkhookdata-bytes"></a>
+
+### _checkHookData
+
+Reverts `MalformedHookData` if the implementation cannot interpret non-empty `hookData`
+
+<i>
+
+`hookData` must ABI-decode as a `SignedOrder` (attempted through `decodeSignedOrder`) whose order names a
+reactor (`OrderQuoter.getReactor`); otherwise `MalformedHookData`. An order for a different reactor than
+this hook's reverts `OrderReactorMismatch`: the fill would only go through `reactor`.
+
+</i>
+
+```solidity
+function _checkHookData(bytes calldata hookData) internal view override;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| hookData | `bytes` |  |
+
+<a id="decodesignedorder-bytes"></a>
+
+### decodeSignedOrder
+
+ABI-decodes `hookData` as a `SignedOrder` (used to detect malformed payloads)
+
+```solidity
+function decodeSignedOrder(bytes calldata hookData) external pure returns (SignedOrder memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| hookData | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `SignedOrder` |  |
 
 <a id="_isethclass-address"></a>
 
@@ -531,5 +705,11 @@ error NativeTransferFailed();
 
 ```solidity
 error TVLNotSupported();
+```
+
+### OrderReactorMismatch
+
+```solidity
+error OrderReactorMismatch();
 ```
 
