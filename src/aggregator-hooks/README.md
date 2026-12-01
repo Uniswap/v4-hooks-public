@@ -50,8 +50,9 @@ Each swap takes the pool's protocol fee from `PoolManager` slot0, multiplies it 
 - `getProtocolFee` forwards to the ruleset that the calling policy has at `AGGREGATOR_HOOK_RULESET_KEY` (`V4AggregatorHookRuleset`), so a later change of that ruleset applies to the hook without an assignment per hook. It returns zero if the policy has no ruleset at the key.
   - The ruleset at the key sees the hook, not the policy, as `msg.sender`, so it must not read the policy from `msg.sender` (as `V4PairHookRuleset` does). Such a ruleset would make every fee update of the hook's pools revert.
 - A ruleset that governance sets for the hook address takes precedence over the hook's own fee.
+- The ruleset at `AGGREGATOR_HOOK_RULESET_KEY` must compute the fee itself. If it is an aggregator hook, or any ruleset that forwards back to `msg.sender.rulesets(AGGREGATOR_HOOK_RULESET_KEY)`, the call recurses until it runs out of gas, and every fee update of the hook's pools reverts.
 
-`LitePSMAggregator` overrides `getProtocolFee` to return zero: LitePSM pools have no protocol fee.
+`LitePSMAggregator` and `UniswapXAggregator` override `getProtocolFee` to return zero: LitePSM and UniswapX pools have no protocol fee.
 
 `IV4ProtocolFeeRuleset` and `AGGREGATOR_HOOK_RULESET_KEY` are copied from protocol-fees into `interfaces/IV4ProtocolFeeRuleset.sol`, since the `lib/protocol-fees` version does not have them. The interface ID must match the one the policy checks.
 
@@ -190,7 +191,7 @@ The "liquidity source" is a single **UniswapX order** (e.g. an original Dutch or
 - **No Quoter needed**: the Reactor resolves the order (applying Dutch decay) and returns the exact `ResolvedOrder` (input + outputs) inside `reactorCallback`.
 - **All-or-nothing**: original Dutch orders cannot be partially filled, so the V4 swap amount must exactly match the resolved order amount, otherwise the swap reverts (`OrderAmountMismatch`).
 - **No routing quotes**: `quote` / `pseudoTotalValueLocked` revert (`QuoteNotSupported`) because the order is only known at swap time, not when a router calls those view functions. This hook is solver-driven.
-- **Protocol fees**: pools using this hook have no protocol fee (`getProtocolFee` returns 0 instead of forwarding to the policy's aggregator hook ruleset), so no protocol fee applies in practice. The shared `beforeSwap`/settlement accounting (and `quoteWithHookData`) would still charge one correctly if a fee were ever configured — opting out of classification is a policy choice, not a settlement limitation.
+- **Protocol fees**: pools using this hook have no protocol fee (`getProtocolFee` returns 0 instead of forwarding to the policy's aggregator hook ruleset), so no protocol fee applies in practice. The shared `beforeSwap`/settlement accounting (and `quoteWithHookData`) would still charge one correctly if a fee were ever configured — the zero fee is a policy choice, not a settlement limitation.
 - **Reactor fee controller**: if UniswapX protocol fees are injected as an extra order output in the same token as the order's other outputs, the hook's output-summing handles them and the V4 swapper pays them (quotes agree, since the `OrderQuoter` resolves through the reactor). A fee output in any other token makes every fill through this hook revert with `InconsistentOrderOutputs`.
 - **ETH/WETH**: native ETH on the V4 pool side is bridged to/from WETH on the order side (order inputs are always ERC20 because Permit2 cannot transfer native ETH; order outputs may be native ETH or WETH). WETH address is fixed at construction.
 
