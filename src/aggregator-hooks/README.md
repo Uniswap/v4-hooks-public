@@ -54,7 +54,7 @@ Each swap takes the pool's protocol fee from `PoolManager` slot0, multiplies it 
 
 `LitePSMAggregator` and `UniswapXAggregator` override `getProtocolFee` to return zero: LitePSM and UniswapX pools have no protocol fee.
 
-`IV4ProtocolFeeRuleset` and `AGGREGATOR_HOOK_RULESET_KEY` are copied from protocol-fees into `interfaces/IV4ProtocolFeeRuleset.sol`, since the `lib/protocol-fees` version does not have them. The interface ID must match the one the policy checks.
+`IV4ProtocolFeeRuleset`, `IV4FeePolicy` and `AGGREGATOR_HOOK_RULESET_KEY` come from `lib/protocol-fees` (Uniswap/protocol-fees `main`). Tests pin the interface ID and the key, since deployed hooks keep the values they were built with.
 
 ## Supported Protocols
 

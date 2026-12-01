@@ -18,13 +18,13 @@ import {LitePSMAggregator} from "../../../src/aggregator-hooks/implementations/L
 import {ILitePSM} from "../../../src/aggregator-hooks/implementations/LitePSM/interfaces/ILitePSM.sol";
 import {MockLitePSM} from "./mocks/MockLitePSM.sol";
 import {ERC165Checker} from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
-import {V4FeePolicy} from "../protocol-fees/feeAdapters/V4FeePolicy.sol";
-import {V4AggregatorHookRuleset} from "../protocol-fees/feeAdapters/rulesets/V4AggregatorHookRuleset.sol";
-import {IV4ProtocolFeeRuleset} from "../protocol-fees/interfaces/IV4FeePolicy.sol";
+import {V4FeePolicy} from "@protocol-fees/feeAdapters/V4FeePolicy.sol";
+import {V4AggregatorHookRuleset} from "@protocol-fees/feeAdapters/rulesets/V4AggregatorHookRuleset.sol";
+import {IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
 import {
     IV4AggregatorHookRuleset,
     AGGREGATOR_HOOK_RULESET_KEY
-} from "../protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
+} from "@protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
 
 contract LitePSMAggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
@@ -473,7 +473,7 @@ contract LitePSMAggregatorUnitTest is Test {
     // ── Protocol fee ruleset ───────────────────────────────────────────────────
 
     function test_getProtocolFee_zeroEvenWithAggregatorRuleset() public {
-        // The real V4FeePolicy and V4AggregatorHookRuleset (copies of Uniswap/protocol-fees @ 0a41a6e).
+        // The real V4FeePolicy and V4AggregatorHookRuleset (lib/protocol-fees).
         V4FeePolicy policy = new V4FeePolicy(address(this), address(this));
         policy.setProtocolFeeRuleset(
             AGGREGATOR_HOOK_RULESET_KEY,

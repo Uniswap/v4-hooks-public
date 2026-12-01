@@ -5,7 +5,7 @@ description: "Singleton Uniswap V4 hook that routes gem ↔ stable swaps through
 
 # LitePSMAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/f8391369da198d284b54538248d1a0c25a189e7f/src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b36b0f50620030b74dcf6b3238a778284b6ca6dc/src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -158,7 +158,7 @@ function getProtocolFee(PoolKey calldata) external pure override returns (uint24
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| &lt;none&gt; | `uint24` | The protocol fee, in pips. The lower 12 bits are the fee of a zeroForOne swap, and the upper 12 bits<br/>are the fee of a oneForZero swap. |
+| &lt;none&gt; | `uint24` | The protocol fee, in pips. The lower 12 bits are the fee of a zeroForOne swap, and<br/>the upper 12 bits are the fee of a oneForZero swap. |
 
 <a id="_rawquote-bool-int256-poolid"></a>
 
