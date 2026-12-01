@@ -5,7 +5,7 @@ description: "Interface for the AggregatorHook contract. An implemented aggregat
 
 # IAggregatorHook
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c674e274ea98050e98c1a5fa6ba1bbe91022dd94/src/aggregator-hooks/interfaces/IAggregatorHook.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b0935d459f4fc5b31413dc737de89e776cfa2cd4/src/aggregator-hooks/interfaces/IAggregatorHook.sol)
 
 **Title:** IAggregatorHook
 
@@ -108,7 +108,7 @@ paid by the swapper, positive = paid to the swapper), after the protocol fee
 <i>
 
 https://github.com/Uniswap/URCs/blob/main/URCs/urc-2.md. `swapFee` is the protocol fee rate applied by
-the hook, in pips.
+the hook, in pips (`0` when no fee was taken, e.g. no token jar).
 
 </i>
 

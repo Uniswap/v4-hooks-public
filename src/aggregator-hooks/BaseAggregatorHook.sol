@@ -175,7 +175,9 @@ abstract contract BaseAggregatorHook is
     /// @notice Turns a failed inner quote into a `0` quote, unless the inner call ran out of gas
     /// @dev An inner call that exhausted its gas leaves this frame with at most 1/64 of `gasBefore` and empty revert
     ///      data. That is the caller's gas limit, not an unpriceable swap, so it reverts rather than report "no quote"
-    ///      (which would also mislead `eth_estimateGas`).
+    ///      (which would also mislead `eth_estimateGas`). This is a heuristic: an inner call that legitimately spends
+    ///      nearly all of its gas and then reverts with empty data (e.g. a Vyper `assert` in a Curve pool) is also
+    ///      reported as out of gas. Routers treat either revert as the absence of a quote.
     function _quoteFailed(bytes memory reason, uint256 gasBefore) internal view returns (uint256) {
         if (reason.length == 0 && gasleft() <= gasBefore / 63) revert QuoteOutOfGas();
         return 0;

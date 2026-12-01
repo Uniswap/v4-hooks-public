@@ -15,7 +15,7 @@ interface IAggregatorHook {
     /// @notice URC-2 swap event: the hook's fill, in pool token order, from the swapper's perspective (negative =
     ///         paid by the swapper, positive = paid to the swapper), after the protocol fee
     /// @dev https://github.com/Uniswap/URCs/blob/main/URCs/urc-2.md. `swapFee` is the protocol fee rate applied by
-    ///      the hook, in pips.
+    ///      the hook, in pips (`0` when no fee was taken, e.g. no token jar).
     event HookSwap(PoolId indexed id, address indexed sender, int128 amount0, int128 amount1, uint24 swapFee);
 
     /// @notice Quotes amount of unspecified side for a given amount of specified side

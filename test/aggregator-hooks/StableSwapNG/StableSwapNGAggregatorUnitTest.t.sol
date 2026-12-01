@@ -24,6 +24,9 @@ import {
 import {HookMiner} from "../../../src/utils/HookMiner.sol";
 import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 
+import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+
 contract StableSwapNGAggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
 
@@ -355,5 +358,31 @@ contract StableSwapNGAggregatorUnitTest is Test {
 
         assertEq(token0.balanceOf(alice), 1000 ether - amountIn);
         assertEq(token1.balanceOf(alice), 1000 ether + amountOut);
+    }
+
+    // ========== URC-3 / URC-4 ==========
+
+    /// @dev URC-3 stats equal `pseudoTotalValueLocked` (effective liquidity within them), both interfaces are
+    ///      advertised, and the URC-4 indicative quote equals `quote`.
+    function test_urc_statsAndIndicativeQuote() public {
+        mockPool.setReturnGetDy(12345);
+        (uint256 r0, uint256 r1) = hook.getReserves(poolKey);
+        (uint256 p0, uint256 p1) = hook.pseudoTotalValueLocked(poolId);
+        assertEq(r0, p0, "reserve0");
+        assertEq(r1, p1, "reserve1");
+        (uint256 e0, uint256 e1) = hook.getEffectiveLiquidity(poolKey);
+        assertLe(e0, r0, "effective0");
+        assertLe(e1, r1, "effective1");
+        assertEq(hook.hook(), address(hook));
+        assertTrue(hook.supportsInterface(type(IHookStats).interfaceId), "IHookStats");
+        assertTrue(hook.supportsInterface(type(IALFHook).interfaceId), "IALFHook");
+
+        bool zeroForOne = true;
+        int256 amountSpecified = -int256(100 ether);
+        assertEq(
+            hook.getIndicativeQuote(poolKey, zeroForOne, amountSpecified, ""),
+            hook.quote(zeroForOne, amountSpecified, poolId),
+            "indicative quote"
+        );
     }
 }
