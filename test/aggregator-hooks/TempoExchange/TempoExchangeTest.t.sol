@@ -31,6 +31,7 @@ import {RevertingMockTempoExchange} from "./mocks/RevertingMockTempoExchange.sol
 /// @dev Heavy external-integration suite; pinned low to keep CI fast (global default is raised in foundry.toml).
 /// forge-config: default.fuzz.runs = 10
 import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
+import {BaseAggregatorHook} from "../../../src/aggregator-hooks/BaseAggregatorHook.sol";
 import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
 
 contract TempoExchangeTest is Test {
@@ -834,19 +835,17 @@ contract TempoExchangeTest is Test {
 
     // ========== URC-3 / URC-4 ==========
 
-    /// @dev URC-3 stats equal `pseudoTotalValueLocked` (effective liquidity within them), both interfaces are
-    ///      advertised, and the URC-4 indicative quote equals `quote`.
-    function test_urc_statsAndIndicativeQuote() public {
-        (uint256 r0, uint256 r1) = hook.getReserves(poolKey);
-        (uint256 p0, uint256 p1) = hook.pseudoTotalValueLocked(poolId);
-        assertEq(r0, p0, "reserve0");
-        assertEq(r1, p1, "reserve1");
-        (uint256 e0, uint256 e1) = hook.getEffectiveLiquidity(poolKey);
-        assertLe(e0, r0, "effective0");
-        assertLe(e1, r1, "effective1");
-        assertEq(hook.hook(), address(hook));
-        assertTrue(hook.supportsInterface(type(IHookStats).interfaceId), "IHookStats");
+    /// @dev Tempo opts out of URC-3 (the exchange's balances are shared by every pair), advertises URC-4, and the
+    ///      indicative quote equals `quote`.
+    function test_urc_noHookStats_indicativeQuote() public {
+        assertFalse(hook.supportsInterface(type(IHookStats).interfaceId), "IHookStats");
         assertTrue(hook.supportsInterface(type(IALFHook).interfaceId), "IALFHook");
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getReserves(poolKey);
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getEffectiveLiquidity(poolKey);
+        // pseudoTotalValueLocked keeps reporting the exchange's balances
+        hook.pseudoTotalValueLocked(poolId);
 
         bool zeroForOne = true;
         int256 amountSpecified = -int256(SWAP_AMOUNT);

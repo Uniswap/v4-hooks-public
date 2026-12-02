@@ -124,8 +124,9 @@ abstract contract BaseHookDataAggregator is BaseAggregatorHook {
         uint256 gasBefore = gasleft();
         try this.quoteWithHookData(zeroForOne, amountSpecified, poolId, hookData) returns (uint256 amountUnspecified) {
             return amountUnspecified;
-        } catch (bytes memory reason) {
-            return _quoteFailed(reason, gasBefore);
+        } catch {
+            _revertIfOutOfGas(gasBefore);
+            return 0;
         }
     }
 

@@ -225,8 +225,9 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
     }
 
     /// @notice The order resolved with this hook as the filler
-    /// @dev Out of gas reverts `QuoteOutOfGas`; any other failure (expired, filled, bad signature, unfunded maker,
-    ///      exclusivity without an override) is the order's own and is re-raised.
+    /// @dev Out of gas reverts `QuoteOutOfGas` and an order the reactor cannot decode `MalformedHookData`; any other
+    ///      failure (expired, filled, bad signature, unfunded maker, exclusivity without an override) is the order's
+    ///      own and is re-raised.
     function _resolve(SignedOrder memory order) internal returns (ResolvedOrder memory) {
         uint256 gasBefore = gasleft();
         try this.resolveAsFiller(order) {
@@ -241,7 +242,10 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback {
                 }
                 return abi.decode(reason, (ResolvedOrder));
             }
-            _quoteFailed(reason, gasBefore);
+            _revertIfOutOfGas(gasBefore);
+            // The reactor reverts with no data when it cannot decode the order (bytes that pass `getReactor` but
+            // are not a valid order of its type).
+            if (reason.length == 0) revert MalformedHookData();
             assembly ("memory-safe") {
                 revert(add(reason, 0x20), mload(reason))
             }

@@ -19,6 +19,9 @@ contract MockAggregatorHook is BaseAggregatorHook {
     uint256 public mockPseudoTVL1;
     bool public mockQuoteReverts;
     bool public mockQuoteBurnsGas;
+    /// @dev When nonzero, the quote runs out of gas this many calls below its own frame, and every frame in between
+    ///      turns the empty revert into `MockQuoteFailed` (as V3's `UnexpectedQuoteBehavior` does)
+    uint256 public mockQuoteNestedBurnDepth;
 
     error MockQuoteFailed();
 
@@ -36,6 +39,24 @@ contract MockAggregatorHook is BaseAggregatorHook {
 
     function setMockQuoteBurnsGas(bool burns) external {
         mockQuoteBurnsGas = burns;
+    }
+
+    function setMockQuoteNestedBurnDepth(uint256 depth) external {
+        mockQuoteNestedBurnDepth = depth;
+    }
+
+    /// @dev Runs out of gas `depth` calls below the caller's frame (0: in this frame)
+    function burnNested(uint256 depth) external view {
+        if (depth == 0) {
+            uint256 i;
+            while (true) {
+                ++i;
+            }
+        }
+        try this.burnNested(depth - 1) {}
+        catch {
+            revert MockQuoteFailed();
+        }
     }
 
     function setMockPseudoTVL(uint256 amount0, uint256 amount1) external {
@@ -66,6 +87,12 @@ contract MockAggregatorHook is BaseAggregatorHook {
 
     function _rawQuote(bool, int256, PoolId) internal view override returns (uint256) {
         if (mockQuoteReverts) revert MockQuoteFailed();
+        if (mockQuoteNestedBurnDepth != 0) {
+            try this.burnNested(mockQuoteNestedBurnDepth - 1) {}
+            catch {
+                revert MockQuoteFailed();
+            }
+        }
         if (mockQuoteBurnsGas) {
             uint256 i;
             while (true) {

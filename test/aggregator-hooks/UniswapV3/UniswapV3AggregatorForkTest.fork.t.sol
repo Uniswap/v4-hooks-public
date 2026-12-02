@@ -19,6 +19,7 @@ import {UniswapV3Aggregator} from "../../../src/aggregator-hooks/implementations
 import {IUniswapV3Pool} from "../../../src/aggregator-hooks/implementations/UniswapV3/interfaces/IUniswapV3Pool.sol";
 import {IV4Quoter} from "@uniswap/v4-periphery/src/interfaces/IV4Quoter.sol";
 import {Deploy} from "@uniswap/v4-periphery/test/shared/Deploy.sol";
+import {BaseAggregatorHook} from "../../../src/aggregator-hooks/BaseAggregatorHook.sol";
 
 /// @notice Fork tests — Ethereum mainnet (chain id 1).
 /// @dev `FORK_RPC_URL_1` and optional `FORK_BLOCK_NUMBER_1`. Skips when RPC unset.
@@ -294,6 +295,30 @@ contract UniswapV3AggregatorForkTest is Test {
             ""
         );
         assertEq(t1Before - IERC20(token1Address).balanceOf(alice), quotedIn, "actual input should match V4Quoter");
+    }
+
+    /// @dev Mainnet USDC/WETH 0.05%, the pool used to reproduce out-of-gas quotes reading as `0`
+    address constant USDC_WETH_500 = 0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640;
+
+    /// @dev Large WETH sells cross many ticks. Under the declared `maxGas`, 1,000 WETH (about 2.2M gas) quotes, and
+    ///      20,000 WETH (about 18M gas) reverts `QuoteOutOfGas` instead of returning `0`, although the gas runs out
+    ///      inside the V3 pool and the hook turns the empty revert into `UnexpectedQuoteBehavior`. Without a gas cap
+    ///      the 20,000 WETH quote is nonzero, so the revert is the gas limit, not the pool's liquidity.
+    function test_fork_indicativeQuote_multiTick_underMaxGas() public {
+        if (vm.envAddress("UNISWAP_V3_EXTERNAL_POOL") != USDC_WETH_500) {
+            vm.skip(true);
+            return;
+        }
+        uint32 cap = hook.maxGas();
+        int256 sell1k = -int256(1000 ether);
+        uint256 q = hook.getIndicativeQuote{gas: cap}(poolKey, false, sell1k, "");
+        assertGt(q, 0, "1,000 WETH quotes under maxGas");
+        assertEq(q, hook.quote(false, sell1k, poolId), "matches quote");
+
+        int256 sell20k = -int256(20_000 ether);
+        vm.expectRevert(BaseAggregatorHook.QuoteOutOfGas.selector);
+        hook.getIndicativeQuote{gas: cap}(poolKey, false, sell20k, "");
+        assertGt(hook.getIndicativeQuote(poolKey, false, sell20k, ""), 0, "20,000 WETH quotes without a cap");
     }
 
     receive() external payable {}

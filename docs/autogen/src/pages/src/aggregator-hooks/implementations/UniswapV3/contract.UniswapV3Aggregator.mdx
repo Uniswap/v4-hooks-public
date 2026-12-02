@@ -5,7 +5,7 @@ description: "Singleton hook aggregating concentrated liquidity from Uniswap V3 
 
 # UniswapV3Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b0935d459f4fc5b31413dc737de89e776cfa2cd4/src/aggregator-hooks/implementations/UniswapV3/UniswapV3Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/880c01057a4108da19a73ba9ba88188d0fe6dc06/src/aggregator-hooks/implementations/UniswapV3/UniswapV3Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook), [IUniswapV3SwapCallback](/src/aggregator-hooks/implementations/UniswapV3/interfaces/interface.IUniswapV3SwapCallback)
 
@@ -263,6 +263,30 @@ function pseudoTotalValueLocked(PoolId poolId) external view override returns (u
 | amount0 | `uint256` | The amount of token0 in the aggregated pool |
 | amount1 | `uint256` | The amount of token1 in the aggregated pool |
 
+<a id="maxgas"></a>
+
+### maxGas
+
+Declared maximum gas for getIndicativeQuote execution
+
+<i>
+
+A quote walks one tick range at a time, so its gas grows with the size; 3,000,000 covers multi-tick quotes
+on deep pools (about 1,000 WETH on mainnet USDC/WETH 0.05%). Larger quotes revert `QuoteOutOfGas` under
+this limit.
+
+</i>
+
+```solidity
+function maxGas() external pure override returns (uint32);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint32` |  |
+
 <a id="_reserves-poolid"></a>
 
 ### _reserves
@@ -272,8 +296,9 @@ The external liquidity source's reserves for `poolId`, in the V4 pool's token or
 <i>
 
 URC-3 accounting basis: the external pool's token balances, which include uncollected LP and protocol
-fees and liquidity outside the current tick; effective liquidity reports the same values, so it overstates
-what a single swap can take at the current price.
+fees, principal of burned but uncollected positions, and liquidity outside the current tick; effective
+liquidity reports the same values, so it overstates what a swap can take (a pool whose positions are all
+burned still reports its uncollected tokens).
 
 </i>
 
@@ -564,5 +589,13 @@ error QuoteRevert(int256 amount0Delta, int256 amount1Delta);
 
 ```solidity
 error UnexpectedQuoteBehavior();
+```
+
+### PartialFill
+
+The pool cannot fill the specified amount before reaching the price limit
+
+```solidity
+error PartialFill();
 ```
 

@@ -5,7 +5,7 @@ description: "Abstract contract for implementing aggregator hooks in Uniswap V4"
 
 # BaseAggregatorHook
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/337efe299ff3dce4347c4e7765c1b94a1721710c/src/aggregator-hooks/BaseAggregatorHook.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/880c01057a4108da19a73ba9ba88188d0fe6dc06/src/aggregator-hooks/BaseAggregatorHook.sol)
 
 **Inherits:** [IAggregatorHook](/src/aggregator-hooks/interfaces/interface.IAggregatorHook), [IHookStats](/src/aggregator-hooks/interfaces/interface.IHookStats), [IALFHook](/src/aggregator-hooks/interfaces/interface.IALFHook), IV4ProtocolFeeRuleset, IERC165, [ProtocolFees](/src/aggregator-hooks/abstract.ProtocolFees), [BaseHook](/src/base/abstract.BaseHook), DeltaResolver
 
@@ -338,8 +338,8 @@ Prices an indicative quote, returning `0` when the swap cannot be priced
 
 <i>
 
-Calls `quote` through `this` so that a revert from the liquidity source becomes a `0` quote (see
-`_quoteFailed`).
+Calls `quote` through `this` so that a revert from the liquidity source becomes a `0` quote, unless it ran
+out of gas (see `_revertIfOutOfGas`).
 
 </i>
 
@@ -366,38 +366,34 @@ function _indicativeQuote(PoolKey calldata, PoolId poolId, bool zeroForOne, int2
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `uint256` |  |
 
-<a id="_quotefailed-bytes-uint256"></a>
+<a id="_revertifoutofgas-uint256"></a>
 
-### _quoteFailed
+### _revertIfOutOfGas
 
-Turns a failed inner quote into a `0` quote, unless the inner call ran out of gas
+Reverts `QuoteOutOfGas` when a failed inner call looks like it ran out of gas
 
 <i>
 
-An inner call that exhausted its gas leaves this frame with at most 1/64 of `gasBefore` and empty revert
-data. That is the caller's gas limit, not an unpriceable swap, so it reverts rather than report "no quote"
-(which would also mislead `eth_estimateGas`). This is a heuristic: an inner call that legitimately spends
-nearly all of its gas and then reverts with empty data (e.g. a Vyper `assert` in a Curve pool) is also
-reported as out of gas. Routers treat either revert as the absence of a quote.
+Running out of gas is the caller's gas limit, not an unpriceable swap, so it must not be reported as "no
+quote" (that would also mislead `eth_estimateGas`). The EVM gives no direct signal, so this checks how much
+gas came back. Each call frame keeps 1/64 of its gas when it forwards a call, so when the gas runs out `d`
+calls below this frame, roughly `d/64` of `gasBefore` comes back, and the frames in between may turn the
+empty revert into their own error (V3's `UnexpectedQuoteBehavior`). Hence the revert data is ignored and
+the threshold is `gasBefore / 8`, which covers about seven nested calls. A failure that legitimately spends
+seven eighths of the gas before reverting is also reported as out of gas; routers treat either revert as
+the absence of a quote.
 
 </i>
 
 ```solidity
-function _quoteFailed(bytes memory reason, uint256 gasBefore) internal view returns (uint256);
+function _revertIfOutOfGas(uint256 gasBefore) internal view;
 ```
 
 **Parameters**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| reason | `bytes` |  |
 | gasBefore | `uint256` |  |
-
-**Returns**
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| &lt;none&gt; | `uint256` |  |
 
 <a id="_reserves-poolid"></a>
 

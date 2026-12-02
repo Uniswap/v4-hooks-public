@@ -5,7 +5,7 @@ description: "Singleton Uniswap V4 hook that aggregates liquidity from Tempo's e
 
 # TempoExchangeAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b0935d459f4fc5b31413dc737de89e776cfa2cd4/src/aggregator-hooks/implementations/TempoExchange/TempoExchangeAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/880c01057a4108da19a73ba9ba88188d0fe6dc06/src/aggregator-hooks/implementations/TempoExchange/TempoExchangeAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -125,9 +125,8 @@ Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the 
 
 <i>
 
-Implementations that report URC-3 stats implement this as a `view` returning `_reserves(poolId)`; those
-whose source can only be read through non-view calls keep a non-view implementation and opt out of URC-3
-(see `_supportsHookStats`).
+The Tempo exchange precompile's total balance of each token. The exchange is one shared venue, so this
+covers every pair and order book holding the token and overstates what this pool alone can fill.
 
 </i>
 
@@ -156,28 +155,43 @@ The external liquidity source's reserves for `poolId`, in the V4 pool's token or
 
 <i>
 
-URC-3 accounting basis: the Tempo exchange precompile's total balance of each token. The exchange is
-one shared venue, so this covers every pair and order book holding the token and overstates what this
-pool alone can fill; `getIndicativeQuote` is the authoritative signal for a given size.
+Opted out of URC-3: the exchange only exposes its total balance of each token, which every pair sharing
+the token would report in full (summed TVL counts it once per pair, and every pair shows the same depth).
 
 </i>
 
 ```solidity
-function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1);
+function _reserves(PoolId) internal pure override returns (uint256, uint256);
 ```
 
 **Parameters**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| poolId | `PoolId` |  |
+| _ | `PoolId` |  |
 
 **Returns**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| amount0 | `uint256` |  |
-| amount1 | `uint256` |  |
+| &lt;none&gt; | `uint256` |  |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_supportshookstats"></a>
+
+### _supportsHookStats
+
+Whether the hook reports URC-3 stats (advertised through ERC-165)
+
+```solidity
+function _supportsHookStats() internal pure override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
 
 <a id="_beforeinitialize-address-poolkey-uint160"></a>
 

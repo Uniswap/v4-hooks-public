@@ -522,6 +522,16 @@ contract UniswapXAggregatorIntegrationTest is Test, DeployPermit2 {
         hook.getIndicativeQuote(key, true, -int256(99 ether), hookData);
     }
 
+    /// @dev Bytes that name this reactor (so they pass `getReactor`) but that the reactor cannot decode as an order:
+    ///      the reactor reverts with no data, which URC-4 requires to surface as `MalformedHookData`.
+    function test_urc_indicativeQuote_undecodableOrder_malformed() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        bytes memory order = abi.encode(uint256(32), uint256(32), address(reactor));
+        bytes memory hookData = abi.encode(SignedOrder({order: order, sig: ""}));
+        vm.expectRevert(IALFHook.MalformedHookData.selector);
+        hook.getIndicativeQuote(key, true, -int256(99 ether), hookData);
+    }
+
     // ─────────────────────── Quotes resolve with the hook as the filler ───────────────────────
 
     uint256 constant EX_IN = 100 ether;

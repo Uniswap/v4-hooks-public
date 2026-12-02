@@ -5,7 +5,7 @@ description: "Uniswap V4 hook whose \"liquidity source\" is a single UniswapX or
 
 # UniswapXAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/a7e6f81df2fe3b4568624c82022349597b5cd333/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/880c01057a4108da19a73ba9ba88188d0fe6dc06/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
 
 **Inherits:** [BaseHookDataAggregator](/src/aggregator-hooks/abstract.BaseHookDataAggregator), IReactorCallback
 
@@ -333,8 +333,9 @@ The order resolved with this hook as the filler
 
 <i>
 
-Out of gas reverts `QuoteOutOfGas`; any other failure (expired, filled, bad signature, unfunded maker,
-exclusivity without an override) is the order's own and is re-raised.
+Out of gas reverts `QuoteOutOfGas` and an order the reactor cannot decode `MalformedHookData`; any other
+failure (expired, filled, bad signature, unfunded maker, exclusivity without an override) is the order's
+own and is re-raised.
 
 </i>
 

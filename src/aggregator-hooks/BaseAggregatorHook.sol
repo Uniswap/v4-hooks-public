@@ -154,8 +154,8 @@ abstract contract BaseAggregatorHook is
     function _validateQuoteHookData(bytes calldata hookData) internal view virtual {}
 
     /// @notice Prices an indicative quote, returning `0` when the swap cannot be priced
-    /// @dev Calls `quote` through `this` so that a revert from the liquidity source becomes a `0` quote (see
-    ///      `_quoteFailed`).
+    /// @dev Calls `quote` through `this` so that a revert from the liquidity source becomes a `0` quote, unless it ran
+    ///      out of gas (see `_revertIfOutOfGas`).
     function _indicativeQuote(PoolKey calldata, PoolId poolId, bool zeroForOne, int256 amountSpecified, bytes calldata)
         internal
         virtual
@@ -164,20 +164,23 @@ abstract contract BaseAggregatorHook is
         uint256 gasBefore = gasleft();
         try this.quote(zeroForOne, amountSpecified, poolId) returns (uint256 amountUnspecified) {
             return amountUnspecified;
-        } catch (bytes memory reason) {
-            return _quoteFailed(reason, gasBefore);
+        } catch {
+            _revertIfOutOfGas(gasBefore);
+            return 0;
         }
     }
 
-    /// @notice Turns a failed inner quote into a `0` quote, unless the inner call ran out of gas
-    /// @dev An inner call that exhausted its gas leaves this frame with at most 1/64 of `gasBefore` and empty revert
-    ///      data. That is the caller's gas limit, not an unpriceable swap, so it reverts rather than report "no quote"
-    ///      (which would also mislead `eth_estimateGas`). This is a heuristic: an inner call that legitimately spends
-    ///      nearly all of its gas and then reverts with empty data (e.g. a Vyper `assert` in a Curve pool) is also
-    ///      reported as out of gas. Routers treat either revert as the absence of a quote.
-    function _quoteFailed(bytes memory reason, uint256 gasBefore) internal view returns (uint256) {
-        if (reason.length == 0 && gasleft() <= gasBefore / 63) revert QuoteOutOfGas();
-        return 0;
+    /// @notice Reverts `QuoteOutOfGas` when a failed inner call looks like it ran out of gas
+    /// @dev Running out of gas is the caller's gas limit, not an unpriceable swap, so it must not be reported as "no
+    ///      quote" (that would also mislead `eth_estimateGas`). The EVM gives no direct signal, so this checks how much
+    ///      gas came back. Each call frame keeps 1/64 of its gas when it forwards a call, so when the gas runs out `d`
+    ///      calls below this frame, roughly `d/64` of `gasBefore` comes back, and the frames in between may turn the
+    ///      empty revert into their own error (V3's `UnexpectedQuoteBehavior`). Hence the revert data is ignored and
+    ///      the threshold is `gasBefore / 8`, which covers about seven nested calls. A failure that legitimately spends
+    ///      seven eighths of the gas before reverting is also reported as out of gas; routers treat either revert as
+    ///      the absence of a quote.
+    function _revertIfOutOfGas(uint256 gasBefore) internal view {
+        if (gasleft() <= gasBefore / 8) revert QuoteOutOfGas();
     }
 
     /// @notice The external liquidity source's reserves for `poolId`, in the V4 pool's token order

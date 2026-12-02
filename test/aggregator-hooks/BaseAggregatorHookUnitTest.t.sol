@@ -630,6 +630,18 @@ contract BaseAggregatorHookUnitTest is Test {
         hook.getIndicativeQuote{gas: 500_000}(poolKey, true, -100 ether, "");
     }
 
+    /// @dev The gas runs out several calls below the quote frame and the frames in between replace the empty revert
+    ///      with their own error (as V3 does): still `QuoteOutOfGas`, not a `0` quote.
+    function test_indicativeQuote_nestedOutOfGas_reverts() public {
+        for (uint256 depth = 1; depth <= 5; ++depth) {
+            hook.setMockQuoteNestedBurnDepth(depth);
+            vm.expectRevert(BaseAggregatorHook.QuoteOutOfGas.selector);
+            hook.getIndicativeQuote{gas: 500_000}(poolKey, true, -100 ether, "");
+            vm.expectRevert(BaseAggregatorHook.QuoteOutOfGas.selector);
+            hook.getIndicativeQuote{gas: 3_000_000}(poolKey, true, -100 ether, "");
+        }
+    }
+
     function _swapEmits(bool zeroForOne, int256 amountSpecified, int128 amount0, int128 amount1, uint24 swapFee)
         internal
     {

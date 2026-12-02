@@ -14,6 +14,7 @@ contract MockUniV3Pool is IUniswapV3Pool {
     uint24 public immutable fee;
     int24 private immutable _tickSpacing;
     bool isUnderfill;
+    bool burnsAllGas;
 
     constructor(address _token0, address _token1, uint24 _fee, int24 tickSpacing_) {
         token0 = _token0;
@@ -30,6 +31,11 @@ contract MockUniV3Pool is IUniswapV3Pool {
         isUnderfill = _isUnderfill;
     }
 
+    /// @dev Makes `swap` run out of gas in the pool's own frame (a quote that needs more gas than it was given)
+    function setBurnsAllGas(bool burns) external {
+        burnsAllGas = burns;
+    }
+
     function swap(
         address recipient,
         bool zeroForOne,
@@ -39,10 +45,20 @@ contract MockUniV3Pool is IUniswapV3Pool {
     ) external override returns (int256 amount0, int256 amount1) {
         sqrtPriceLimitX96;
         address hook = msg.sender;
+        if (burnsAllGas) {
+            uint256 i;
+            while (true) {
+                ++i;
+            }
+        }
 
         // Match canonical Uniswap V3 Pool `swap`: positive amountSpecified = exact input; negative = exact output.
         if (amountSpecified > 0) {
             uint256 amtIn = uint256(amountSpecified);
+            // Underfill: the price limit is reached after half of the input
+            if (isUnderfill) {
+                amtIn = amtIn / 2;
+            }
             if (zeroForOne) {
                 uint256 amtOut = _computeOut(amtIn);
                 IUniswapV3SwapCallback(hook).uniswapV3SwapCallback(int256(amtIn), -int256(amtOut), data);
