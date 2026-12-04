@@ -5,7 +5,7 @@ description: "Uniswap V4 hook whose \"liquidity source\" is a single UniswapX or
 
 # UniswapXAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b36b0f50620030b74dcf6b3238a778284b6ca6dc/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/880c01057a4108da19a73ba9ba88188d0fe6dc06/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
 
 **Inherits:** [BaseHookDataAggregator](/src/aggregator-hooks/abstract.BaseHookDataAggregator), IReactorCallback
 
@@ -45,7 +45,16 @@ for each pool that should use it.
 
 Routing-style quoting (no hookData) is unsupported: `quote`/`_rawQuote`/`pseudoTotalValueLocked` revert
 because the order is only known at swap time. Use `quoteWithHookData`, which resolves the supplied order
-via UniswapX's OrderQuoter (note: not a view — see `_rawQuoteWithHookData`).
+through the reactor with this hook as the filler (note: not a view — see `_rawQuoteWithHookData`).
+
+</i>
+
+<i>
+
+Quotes (`quoteWithHookData`, `getIndicativeQuote`) resolve the order with this hook as the filler, as a
+fill does (`resolveAsFiller`): the hook calls the reactor in a quoting mode in which `reactorCallback`
+reverts with the resolved order. Filler-dependent rules (exclusivity and its override, a validation
+contract that restricts fillers) therefore give the quote the same amounts as the fill.
 
 </i>
 
@@ -76,7 +85,8 @@ address public immutable weth;
 
 ### orderQuoter
 
-Lens used to resolve an order (Dutch decay applied) into its current input/output amounts
+UniswapX lens; the hook uses only its `getReactor` to validate indicative-quote `hookData` (orders are
+resolved with this hook as the filler, see `resolveAsFiller`)
 
 ```solidity
 OrderQuoter public immutable orderQuoter;
@@ -100,18 +110,36 @@ bytes32 private constant RESOLVED_INPUT_SLOT = 0xb118917dbd5ff3662ea80ab603cec99
 bytes32 private constant RESOLVED_OUTPUT_SLOT = 0xc5b5e49dc52e02802787e6d9f0f9a1f57867b6b3c54b85bf17b6914c521972d2;
 ```
 
+### QUOTING_SLOT
+
+```solidity
+bytes32 private constant QUOTING_SLOT = 0x07286601d770c868a95b7cc1919a61f4762928362b0886ba821846ffae4f2463;
+```
+
 ### MAX_INT128
 
 <i>
 
-Upper bound for order amounts. The V4 swap delta is formed via `int128(uint128(amount))` in the
-base `_processAmounts`, so any amount above `int128.max` would silently sign-flip/truncate the
-delta. Both the order input and (summed) output are validated against this before being used.
+Upper bound for order amounts. The V4 swap delta is an `int128`; the base reverts on a larger amount
+(SafeCast), and validating both the order input and (summed) output against this bound first gives the
+quote and the fill the same descriptive errors.
 
 </i>
 
 ```solidity
 uint256 private constant MAX_INT128 = uint256(uint128(type(int128).max));
+```
+
+### GET_REACTOR_GAS
+
+<i>
+
+Gas cap for `OrderQuoter.getReactor` when validating indicative-quote `hookData`
+
+</i>
+
+```solidity
+uint256 private constant GET_REACTOR_GAS = 30_000;
 ```
 
 ## Functions
@@ -171,12 +199,12 @@ Returns the raw quote for a swap whose behaviour depends on `hookData`, without 
 
 <i>
 
-Resolves the order in `hookData` (Dutch decay applied) via the OrderQuoter and returns the amount on
-the side opposite `amountSpecified`. WARNING: the order fully determines both amounts, so `zeroToOne`
+Resolves the order in `hookData` (Dutch decay applied) with this hook as the filler (`_resolve`) and
+returns the amount on the side opposite `amountSpecified`. WARNING: the order fully determines both amounts, so `zeroToOne`
 and `poolId` are ignored — quoting the wrong pool or direction still returns an answer; callers must
-pass the pool/direction they intend to swap. NOTE: like UniswapX's OrderQuoter this is NOT a view —
-it calls the reactor (pulling the maker's input via Permit2 before rolling back), so it requires a
-funded, approved, validly-signed order and cannot be `staticcall`-ed.
+pass the pool/direction they intend to swap. NOTE: this is NOT a view — it calls the reactor (pulling
+the maker's input via Permit2 before rolling back), so it requires a funded, approved, validly-signed
+order and cannot be `staticcall`-ed. A reactor or Permit2 error is re-raised.
 
 </i>
 
@@ -202,6 +230,131 @@ function _rawQuoteWithHookData(bool, int256 amountSpecified, PoolId, bytes calld
 | ---- | ---- | ----------- |
 | amountUnspecified | `uint256` |  |
 
+<a id="_resolvedquote-resolvedorder-int256"></a>
+
+### _resolvedQuote
+
+The V4 swap's unspecified amount for a resolved order, or the error the fill would revert with
+
+```solidity
+function _resolvedQuote(ResolvedOrder memory resolved, int256 amountSpecified)
+        internal
+        pure
+        returns (uint256 amountUnspecified, bytes4 failure);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| resolved | `ResolvedOrder` |  |
+| amountSpecified | `int256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountUnspecified | `uint256` | Exact-in: the order input the swapper receives; exact-out: the order output it pays |
+| failure | `bytes4` | Zero on success, else the selector of the error `_conductSwap`/`reactorCallback` would raise |
+
+<a id="_indicativequote-poolkey-poolid-bool-int256-bytes"></a>
+
+### _indicativeQuote
+
+Prices an indicative quote, returning `0` when the swap cannot be priced
+
+<i>
+
+Unlike `quoteWithHookData`, checks the order against the pool and direction: the order's input token must
+be the swapper's output currency (`OrderInputMismatch`) and its output token the swapper's input currency
+(`OrderOutputMismatch`), as the fill requires. An order the reactor cannot resolve (expired, filled, bad
+signature, unfunded maker) is an invalid or stale payload, so the reactor's error is re-raised, as URC-4
+asks; an amount the order cannot serve returns `0`.
+
+</i>
+
+```solidity
+function _indicativeQuote(
+        PoolKey calldata key,
+        PoolId poolId,
+        bool zeroForOne,
+        int256 amountSpecified,
+        bytes calldata hookData
+    ) internal override returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` |  |
+| poolId | `PoolId` |  |
+| zeroForOne | `bool` |  |
+| amountSpecified | `int256` |  |
+| hookData | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="resolveasfiller-signedorder"></a>
+
+### resolveAsFiller
+
+Resolves `order` with this hook as the filler and reverts with the result (`OrderResolved`)
+
+<i>
+
+The quote paths call this through `this` (see `_resolve`), so the reactor applies the same
+filler-dependent rules as a fill: exclusivity and its override, and any validation contract. It sets the
+quoting flag and calls `executeWithCallback`; the reactor validates the order, pulls the maker's input to
+this hook through Permit2 and calls `reactorCallback`, which reverts `OrderResolved` while quoting. The call
+therefore always reverts, rolling back the transfer and the flag. Reverts `Reentrancy` during a fill.
+
+</i>
+
+```solidity
+function resolveAsFiller(SignedOrder calldata order) external;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| order | `SignedOrder` |  |
+
+<a id="_resolve-signedorder"></a>
+
+### _resolve
+
+The order resolved with this hook as the filler
+
+<i>
+
+Out of gas reverts `QuoteOutOfGas` and an order the reactor cannot decode `MalformedHookData`; any other
+failure (expired, filled, bad signature, unfunded maker, exclusivity without an override) is the order's
+own and is re-raised.
+
+</i>
+
+```solidity
+function _resolve(SignedOrder memory order) internal returns (ResolvedOrder memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| order | `SignedOrder` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `ResolvedOrder` |  |
+
 <a id="reactorcallback-resolvedorder-bytes"></a>
 
 ### reactorCallback
@@ -212,6 +365,7 @@ Called by the reactor during the execution of an order
 
 Called by the reactor mid-execution. Sources the order's output from the PoolManager (the V4
 swapper's input), converting between native ETH and WETH as needed.
+While quoting (inside `resolveAsFiller`), it only reverts `OrderResolved` with the resolved order.
 
 </i>
 
@@ -234,19 +388,21 @@ Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the 
 
 <i>
 
-No persistent liquidity exists; TVL is undefined for an order-filling hook.
+Implementations that report URC-3 stats implement this as a `view` returning `_reserves(poolId)`; those
+whose source can only be read through non-view calls keep a non-view implementation and opt out of URC-3
+(see `_supportsHookStats`).
 
 </i>
 
 ```solidity
-function pseudoTotalValueLocked(PoolId) external pure override returns (uint256, uint256);
+function pseudoTotalValueLocked(PoolId poolId) external pure override returns (uint256, uint256);
 ```
 
 **Parameters**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| _ | `PoolId` | The pool ID of the UniswapV4 pool |
+| poolId | `PoolId` | The pool ID of the UniswapV4 pool |
 
 **Returns**
 
@@ -254,6 +410,98 @@ function pseudoTotalValueLocked(PoolId) external pure override returns (uint256,
 | ---- | ---- | ----------- |
 | &lt;none&gt; | `uint256` | The amount of token0 in the aggregated pool |
 | &lt;none&gt; | `uint256` | The amount of token1 in the aggregated pool |
+
+<a id="_reserves-poolid"></a>
+
+### _reserves
+
+The external liquidity source's reserves for `poolId`, in the V4 pool's token order
+
+<i>
+
+No persistent liquidity exists; TVL is undefined for an order-filling hook, so `pseudoTotalValueLocked`
+reverts and the hook does not report URC-3 stats.
+
+</i>
+
+```solidity
+function _reserves(PoolId) internal pure override returns (uint256, uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_supportshookstats"></a>
+
+### _supportsHookStats
+
+Whether the hook reports URC-3 stats (advertised through ERC-165)
+
+```solidity
+function _supportsHookStats() internal pure override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_checkhookdata-bytes"></a>
+
+### _checkHookData
+
+Reverts `MalformedHookData` if the implementation cannot interpret non-empty `hookData`
+
+<i>
+
+`hookData` must ABI-decode as a `SignedOrder` (attempted through `decodeSignedOrder`) whose order names a
+reactor (`OrderQuoter.getReactor`); otherwise `MalformedHookData`. An order for a different reactor than
+this hook's reverts `OrderReactorMismatch`: the fill would only go through `reactor`.
+
+</i>
+
+```solidity
+function _checkHookData(bytes calldata hookData) internal view override;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| hookData | `bytes` |  |
+
+<a id="decodesignedorder-bytes"></a>
+
+### decodeSignedOrder
+
+ABI-decodes `hookData` as a `SignedOrder` (used to detect malformed payloads)
+
+```solidity
+function decodeSignedOrder(bytes calldata hookData) external pure returns (SignedOrder memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| hookData | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `SignedOrder` |  |
 
 <a id="_isethclass-address"></a>
 
@@ -532,4 +780,24 @@ error NativeTransferFailed();
 ```solidity
 error TVLNotSupported();
 ```
+
+### OrderReactorMismatch
+
+```solidity
+error OrderReactorMismatch();
+```
+
+### OrderResolved
+
+Carries the order the reactor resolved with this hook as the filler out of `resolveAsFiller`
+
+```solidity
+error OrderResolved(ResolvedOrder order);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| order | `ResolvedOrder` |  |
 

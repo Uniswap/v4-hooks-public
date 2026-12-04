@@ -5,7 +5,7 @@ description: "Hook that aggregates liquidity from a canonical Uniswap V2 compati
 
 # UniswapV2Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/aggregator-hooks/implementations/UniswapV2/UniswapV2Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b0935d459f4fc5b31413dc737de89e776cfa2cd4/src/aggregator-hooks/implementations/UniswapV2/UniswapV2Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -87,6 +87,14 @@ constructor(IPoolManager manager, address factory_, uint256 fee_, string memory 
 
 Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the aggregated pool
 
+<i>
+
+Implementations that report URC-3 stats implement this as a `view` returning `_reserves(poolId)`; those
+whose source can only be read through non-view calls keep a non-view implementation and opt out of URC-3
+(see `_supportsHookStats`).
+
+</i>
+
 ```solidity
 function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1);
 ```
@@ -103,6 +111,36 @@ function pseudoTotalValueLocked(PoolId poolId) external view override returns (u
 | ---- | ---- | ----------- |
 | amount0 | `uint256` | The amount of token0 in the aggregated pool |
 | amount1 | `uint256` | The amount of token1 in the aggregated pool |
+
+<a id="_reserves-poolid"></a>
+
+### _reserves
+
+The external liquidity source's reserves for `poolId`, in the V4 pool's token order
+
+<i>
+
+Must be a view; implementations that cannot read their source in a view revert `HookStatsNotSupported`
+and return `false` from `_supportsHookStats`.
+
+</i>
+
+```solidity
+function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amount0 | `uint256` |  |
+| amount1 | `uint256` |  |
 
 <a id="_resolveexternalpool-address-address"></a>
 

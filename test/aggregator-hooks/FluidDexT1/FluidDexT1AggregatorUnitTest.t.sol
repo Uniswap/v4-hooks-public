@@ -23,6 +23,10 @@ import {HookMiner} from "../../../src/utils/HookMiner.sol";
 import {IAggregatorHook} from "../../../src/aggregator-hooks/interfaces/IAggregatorHook.sol";
 import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 
+import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+import {BaseAggregatorHook} from "../../../src/aggregator-hooks/BaseAggregatorHook.sol";
+
 contract FluidDexT1AggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
 
@@ -784,5 +788,27 @@ contract FluidDexT1AggregatorUnitTest is Test {
             SafePoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
             ""
         );
+    }
+
+    // ========== URC-3 / URC-4 ==========
+
+    /// @dev Fluid reserves are only readable through a non-view resolver, so the hook opts out of URC-3 stats while
+    ///      still implementing URC-4.
+    function test_urc_noHookStats() public {
+        assertTrue(hook.supportsInterface(type(IALFHook).interfaceId));
+        assertFalse(hook.supportsInterface(type(IHookStats).interfaceId));
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getReserves(poolKey);
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getEffectiveLiquidity(poolKey);
+    }
+
+    /// @dev `isLive` follows Fluid's swap-and-arbitrage pause (bit 255 of `dexVariables2`), and ignores other bits.
+    function test_urc_isLive_followsSwapAndArbitragePause() public {
+        assertTrue(hook.isLive(), "live by default");
+        mockPool.setSwapAndArbitragePaused(true);
+        assertFalse(hook.isLive(), "paused");
+        mockPool.setSwapAndArbitragePaused(false);
+        assertTrue(hook.isLive(), "unpaused");
     }
 }

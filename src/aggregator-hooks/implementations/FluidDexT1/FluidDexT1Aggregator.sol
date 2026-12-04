@@ -104,6 +104,29 @@ contract FluidDexT1Aggregator is BaseAggregatorHook, IDexCallback {
     }
 
     /// @inheritdoc BaseAggregatorHook
+    /// @dev Fluid's reserves are only readable through a non-view resolver, so this hook does not report URC-3 stats;
+    ///      `pseudoTotalValueLocked` remains available as a non-view call.
+    function _reserves(PoolId) internal pure override returns (uint256, uint256) {
+        revert HookStatsNotSupported();
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    function _supportsHookStats() internal pure override returns (bool) {
+        return false;
+    }
+
+    /// @notice Storage slot of the Fluid DEX T1 pool's `dexVariables2` (`DexSlotsLink.DEX_VARIABLES2_SLOT`)
+    bytes32 private constant DEX_VARIABLES2_SLOT = bytes32(uint256(1));
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev Not live while Fluid has paused swaps and arbitrage on the pool (`pauseSwapAndArbitrage`, bit 255 of
+    ///      `dexVariables2`): every swap then reverts `DexT1__SwapAndArbitragePaused`. A pause of the pool as a user
+    ///      of the Fluid Liquidity layer is not reflected; quotes still return `0` in that case.
+    function isLive() external view override returns (bool) {
+        return fluidPool.readFromStorage(DEX_VARIABLES2_SLOT) >> 255 == 0;
+    }
+
+    /// @inheritdoc BaseAggregatorHook
     /// @dev Uses call (not staticcall) because Fluid's getPoolReserves internally calls getDexPricesAndExchangePrices
     ///      which performs state changes; staticcall would cause StateChangeDuringStaticCall and return zeros.
     function pseudoTotalValueLocked(PoolId poolId) external override returns (uint256 amount0, uint256 amount1) {

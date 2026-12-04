@@ -5,7 +5,7 @@ description: "Uniswap V4 hook that aggregates liquidity from Fluid DEX T1 pools"
 
 # FluidDexT1Aggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/aggregator-hooks/implementations/FluidDexT1/FluidDexT1Aggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/8837cba03996d89f9779bbdf680873d70dd8e50c/src/aggregator-hooks/implementations/FluidDexT1/FluidDexT1Aggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook), [IDexCallback](/src/aggregator-hooks/implementations/FluidDexT1/interfaces/interface.IDexCallback)
 
@@ -75,6 +75,14 @@ uint256 private constant INACCURACY_BUFFER = 20;
 
 ```solidity
 uint256 private constant INACCURACY_SCALE = 1_000_000;
+```
+
+### DEX_VARIABLES2_SLOT
+
+Storage slot of the Fluid DEX T1 pool's `dexVariables2` (`DexSlotsLink.DEX_VARIABLES2_SLOT`)
+
+```solidity
+bytes32 private constant DEX_VARIABLES2_SLOT = bytes32(uint256(1));
 ```
 
 ## State Variables
@@ -180,6 +188,76 @@ function _rawQuote(bool zeroToOne, int256 amountSpecified, PoolId poolId)
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | amountUnspecified | `uint256` | The raw unspecified amount before protocol fee adjustment |
+
+<a id="_reserves-poolid"></a>
+
+### _reserves
+
+The external liquidity source's reserves for `poolId`, in the V4 pool's token order
+
+<i>
+
+Fluid's reserves are only readable through a non-view resolver, so this hook does not report URC-3 stats;
+`pseudoTotalValueLocked` remains available as a non-view call.
+
+</i>
+
+```solidity
+function _reserves(PoolId) internal pure override returns (uint256, uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_supportshookstats"></a>
+
+### _supportsHookStats
+
+Whether the hook reports URC-3 stats (advertised through ERC-165)
+
+```solidity
+function _supportsHookStats() internal pure override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="islive"></a>
+
+### isLive
+
+Whether the hook is generally live and accepting swaps
+
+<i>
+
+Not live while Fluid has paused swaps and arbitrage on the pool (`pauseSwapAndArbitrage`, bit 255 of
+`dexVariables2`): every swap then reverts `DexT1__SwapAndArbitragePaused`. A pause of the pool as a user
+of the Fluid Liquidity layer is not reflected; quotes still return `0` in that case.
+
+</i>
+
+```solidity
+function isLive() external view override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
 
 <a id="pseudototalvaluelocked-poolid"></a>
 

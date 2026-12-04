@@ -14,6 +14,8 @@ import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {ERC165Checker} from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
+import {IALFHook} from "../../src/aggregator-hooks/interfaces/IALFHook.sol";
+import {IHookStats} from "../../src/aggregator-hooks/interfaces/IHookStats.sol";
 import {SafePoolSwapTest} from "./shared/SafePoolSwapTest.sol";
 import {MockExternalLiqSource} from "./mocks/MockExternalLiqSource.sol";
 import {MockAggregatorHook} from "./mocks/MockAggregatorHook.sol";
@@ -132,6 +134,9 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
     function testFuzz_supportsInterface_falseForOtherIds(bytes4 interfaceId) public view {
         vm.assume(interfaceId != type(IV4ProtocolFeeRuleset).interfaceId);
         vm.assume(interfaceId != type(IERC165).interfaceId);
+        // URC-4 and URC-3, also declared through ERC165
+        vm.assume(interfaceId != type(IALFHook).interfaceId);
+        vm.assume(interfaceId != type(IHookStats).interfaceId);
         assertFalse(hook.supportsInterface(interfaceId));
     }
 

@@ -5,7 +5,7 @@ description: "Interface for the Fluid DEX Lite pool"
 
 # IFluidDexLite
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/aggregator-hooks/implementations/FluidDexLite/interfaces/IFluidDexLite.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/7dccc40b3f0a6bb0ec0f49d2bcec91edd65dc488/src/aggregator-hooks/implementations/FluidDexLite/interfaces/IFluidDexLite.sol)
 
 **Title:** IFluidDexLite
 
@@ -50,6 +50,28 @@ function swapSingle(
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | amountUnspecified_ | `uint256` | The unspecified amount (output for exact-in, input for exact-out) |
+
+<a id="readfromstorage-bytes32"></a>
+
+### readFromStorage
+
+Reads a raw storage slot of the DEX Lite contract
+
+```solidity
+function readFromStorage(bytes32 slot_) external view returns (uint256 result_);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| slot_ | `bytes32` | The storage slot |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| result_ | `uint256` | The slot's value |
 
 ## Structs
 

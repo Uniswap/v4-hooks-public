@@ -17,6 +17,13 @@ contract MockAggregatorHook is BaseAggregatorHook {
     uint256 public mockQuoteReturn;
     uint256 public mockPseudoTVL0;
     uint256 public mockPseudoTVL1;
+    bool public mockQuoteReverts;
+    bool public mockQuoteBurnsGas;
+    /// @dev When nonzero, the quote runs out of gas this many calls below its own frame, and every frame in between
+    ///      turns the empty revert into `MockQuoteFailed` (as V3's `UnexpectedQuoteBehavior` does)
+    uint256 public mockQuoteNestedBurnDepth;
+
+    error MockQuoteFailed();
 
     constructor(IPoolManager _manager, MockExternalLiqSource _source) BaseAggregatorHook(_manager, "Mock") {
         externalSource = _source;
@@ -26,12 +33,42 @@ contract MockAggregatorHook is BaseAggregatorHook {
         mockQuoteReturn = amount;
     }
 
+    function setMockQuoteReverts(bool reverts) external {
+        mockQuoteReverts = reverts;
+    }
+
+    function setMockQuoteBurnsGas(bool burns) external {
+        mockQuoteBurnsGas = burns;
+    }
+
+    function setMockQuoteNestedBurnDepth(uint256 depth) external {
+        mockQuoteNestedBurnDepth = depth;
+    }
+
+    /// @dev Runs out of gas `depth` calls below the caller's frame (0: in this frame)
+    function burnNested(uint256 depth) external view {
+        if (depth == 0) {
+            uint256 i;
+            while (true) {
+                ++i;
+            }
+        }
+        try this.burnNested(depth - 1) {}
+        catch {
+            revert MockQuoteFailed();
+        }
+    }
+
     function setMockPseudoTVL(uint256 amount0, uint256 amount1) external {
         mockPseudoTVL0 = amount0;
         mockPseudoTVL1 = amount1;
     }
 
-    function pseudoTotalValueLocked(PoolId) external view override returns (uint256 amount0, uint256 amount1) {
+    function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
+        return _reserves(poolId);
+    }
+
+    function _reserves(PoolId) internal view override returns (uint256 amount0, uint256 amount1) {
         return (mockPseudoTVL0, mockPseudoTVL1);
     }
 
@@ -49,6 +86,19 @@ contract MockAggregatorHook is BaseAggregatorHook {
     }
 
     function _rawQuote(bool, int256, PoolId) internal view override returns (uint256) {
+        if (mockQuoteReverts) revert MockQuoteFailed();
+        if (mockQuoteNestedBurnDepth != 0) {
+            try this.burnNested(mockQuoteNestedBurnDepth - 1) {}
+            catch {
+                revert MockQuoteFailed();
+            }
+        }
+        if (mockQuoteBurnsGas) {
+            uint256 i;
+            while (true) {
+                ++i;
+            }
+        }
         return mockQuoteReturn;
     }
 }

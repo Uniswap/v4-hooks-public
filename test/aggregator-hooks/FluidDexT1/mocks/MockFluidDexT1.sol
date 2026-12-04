@@ -35,6 +35,8 @@ contract UnauthorizedCallbackCaller {
 /// @notice Mock Fluid DEX T1 pool with settable swap return values for unit tests.
 contract MockFluidDexT1 is IFluidDexT1 {
     uint256 public returnSwapIn;
+    /// @dev Mirrors Fluid's `dexVariables2` (storage slot 1); bit 255 = swap and arbitrage paused
+    uint256 public dexVariables2;
     uint256 public returnSwapOut;
     uint256 public returnSwapInWithCallback;
     uint256 public returnSwapOutWithCallback;
@@ -60,6 +62,14 @@ contract MockFluidDexT1 is IFluidDexT1 {
     error SwapOutRevert();
     error SwapInWithCallbackRevert();
     error SwapOutWithCallbackRevert();
+
+    function setSwapAndArbitragePaused(bool paused) external {
+        dexVariables2 = paused ? dexVariables2 | (1 << 255) : dexVariables2 & ~uint256(1 << 255);
+    }
+
+    function readFromStorage(bytes32 slot_) external view override returns (uint256) {
+        return slot_ == bytes32(uint256(1)) ? dexVariables2 : 0;
+    }
 
     function setReturnSwapIn(uint256 amount) external {
         returnSwapIn = amount;

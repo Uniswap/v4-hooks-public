@@ -5,9 +5,9 @@ description: "Abstract contract for implementing aggregator hooks in Uniswap V4"
 
 # BaseAggregatorHook
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b36b0f50620030b74dcf6b3238a778284b6ca6dc/src/aggregator-hooks/BaseAggregatorHook.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/880c01057a4108da19a73ba9ba88188d0fe6dc06/src/aggregator-hooks/BaseAggregatorHook.sol)
 
-**Inherits:** [IAggregatorHook](/src/aggregator-hooks/interfaces/interface.IAggregatorHook), IV4ProtocolFeeRuleset, IERC165, [ProtocolFees](/src/aggregator-hooks/abstract.ProtocolFees), [BaseHook](/src/base/abstract.BaseHook), DeltaResolver
+**Inherits:** [IAggregatorHook](/src/aggregator-hooks/interfaces/interface.IAggregatorHook), [IHookStats](/src/aggregator-hooks/interfaces/interface.IHookStats), [IALFHook](/src/aggregator-hooks/interfaces/interface.IALFHook), IV4ProtocolFeeRuleset, IERC165, [ProtocolFees](/src/aggregator-hooks/abstract.ProtocolFees), [BaseHook](/src/base/abstract.BaseHook), DeltaResolver
 
 **Title:** BaseAggregatorHook
 
@@ -17,9 +17,21 @@ Abstract contract for implementing aggregator hooks in Uniswap V4
 
 Implements the IAggregatorHook interface, leverages the ProtocolFees contract, and extends the BaseHook contract.
 Declares IV4ProtocolFeeRuleset through ERC165, so V4FeePolicy reads the protocol fee of the hook's pools from
-`getProtocolFee`, which forwards to the aggregator hook ruleset of the policy.
+`getProtocolFee`, which forwards to the aggregator hook ruleset of the policy. Conforms to the Uniswap Requests
+for Comment for custom-accounting hooks: URC-2 (`HookSwap`), URC-3 (`IHookStats`, unless an implementation opts
+out through `_supportsHookStats`) and URC-4 (`IALFHook`), also declared through ERC165.
 
 </i>
+
+## Constants
+
+### DEFAULT_MAX_QUOTE_GAS
+
+Declared maximum gas for `getIndicativeQuote` unless an implementation overrides `maxGas`
+
+```solidity
+uint32 internal constant DEFAULT_MAX_QUOTE_GAS = 1_000_000;
+```
 
 ## State Variables
 
@@ -85,6 +97,14 @@ function pollTokenJar() public virtual override returns (address);
 
 Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the aggregated pool
 
+<i>
+
+Implementations that report URC-3 stats implement this as a `view` returning `_reserves(poolId)`; those
+whose source can only be read through non-view calls keep a non-view implementation and opt out of URC-3
+(see `_supportsHookStats`).
+
+</i>
+
 ```solidity
 function pseudoTotalValueLocked(PoolId poolId) external virtual returns (uint256 amount0, uint256 amount1);
 ```
@@ -101,6 +121,377 @@ function pseudoTotalValueLocked(PoolId poolId) external virtual returns (uint256
 | ---- | ---- | ----------- |
 | amount0 | `uint256` | The amount of token0 in the aggregated pool |
 | amount1 | `uint256` | The amount of token1 in the aggregated pool |
+
+<a id="getreserves-poolkey"></a>
+
+### getReserves
+
+Total reserves managed by the hook for a pool
+
+<i>
+
+The external liquidity source's reserves for the pool, in the V4 pool's token order. Reverts
+`PoolDoesNotExist` for a key that is not an initialized pool of this hook.
+
+</i>
+
+```solidity
+function getReserves(PoolKey calldata key) external view virtual returns (uint256 token0, uint256 token1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` | The pool key for the specific pool |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token0 | `uint256` | Total token0 reserves |
+| token1 | `uint256` | Total token1 reserves |
+
+<a id="geteffectiveliquidity-poolkey"></a>
+
+### getEffectiveLiquidity
+
+Assets available for immediate swapping
+
+<i>
+
+Defaults to the reserves: aggregated sources settle atomically from them. Implementations override
+`_effectiveLiquidity` where part of the reserves cannot be swapped out.
+
+</i>
+
+```solidity
+function getEffectiveLiquidity(PoolKey calldata key)
+        external
+        view
+        virtual
+        returns (uint256 token0, uint256 token1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` | The pool key for the specific pool |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token0 | `uint256` | Immediately swappable token0 liquidity |
+| token1 | `uint256` | Immediately swappable token1 liquidity |
+
+<a id="hook"></a>
+
+### hook
+
+The hook whose stats this contract reports
+
+```solidity
+function hook() external view returns (address);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `address` | The hook address, or the contract's own address when the hook implements the interface directly |
+
+<a id="getindicativequote-poolkey-bool-int256-bytes"></a>
+
+### getIndicativeQuote
+
+Get a non-binding indicative quote for routing
+
+<i>
+
+Reverts `PoolDoesNotExist` for a key that is not an initialized pool of this hook, then validates
+`hookData` (`_validateQuoteHookData`), and returns `0` for a zero amount. Otherwise prices through `quote`
+(protocol fee included) and returns `0` when the source cannot price the swap (no liquidity, unfillable
+amount, paused source). Hooks that need no payload accept and ignore `hookData`, as their swaps do.
+
+</i>
+
+```solidity
+function getIndicativeQuote(PoolKey calldata key, bool zeroForOne, int256 amountSpecified, bytes calldata hookData)
+        external
+        virtual
+        returns (uint256 quoteAmount);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` | The pool key |
+| zeroForOne | `bool` | Swap direction |
+| amountSpecified | `int256` | Negative = exact input, positive = exact output |
+| hookData | `bytes` | Empty bytes or a hook-specific payload |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| quoteAmount | `uint256` | For exact input, expected output. For exact output, expected input. |
+
+<a id="islive"></a>
+
+### isLive
+
+Whether the hook is generally live and accepting swaps
+
+```solidity
+function isLive() external view virtual returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="maxgas"></a>
+
+### maxGas
+
+Declared maximum gas for getIndicativeQuote execution
+
+```solidity
+function maxGas() external view virtual returns (uint32);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint32` |  |
+
+<a id="swaptoprice-poolkey-bool-int256-uint160-bytes"></a>
+
+### swapToPrice
+
+Simulate a swap up to a target price
+
+<i>
+
+Price-bounded simulation is not supported by aggregator hooks; returns `(0, 0)` as URC-4 specifies.
+
+</i>
+
+```solidity
+function swapToPrice(PoolKey calldata, bool, int256, uint160, bytes calldata)
+        external
+        view
+        virtual
+        returns (uint256 amountIn, uint256 amountOut);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolKey` | The pool key |
+| _ | `bool` | Swap direction |
+| _ | `int256` | Negative = exact input, positive = exact output |
+| _ | `uint160` | Target Q64.96 sqrt price |
+| _ | `bytes` | Empty bytes or a hook-specific payload |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountIn | `uint256` | Input consumed, including fees |
+| amountOut | `uint256` | Output received |
+
+<a id="_validatequotehookdata-bytes"></a>
+
+### _validateQuoteHookData
+
+Validates the `hookData` of an indicative quote; reverts `MissingHookData` / `MalformedHookData`
+
+<i>
+
+No-op for hooks that need no payload.
+
+</i>
+
+```solidity
+function _validateQuoteHookData(bytes calldata hookData) internal view virtual;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| hookData | `bytes` |  |
+
+<a id="_indicativequote-poolkey-poolid-bool-int256-bytes"></a>
+
+### _indicativeQuote
+
+Prices an indicative quote, returning `0` when the swap cannot be priced
+
+<i>
+
+Calls `quote` through `this` so that a revert from the liquidity source becomes a `0` quote, unless it ran
+out of gas (see `_revertIfOutOfGas`).
+
+</i>
+
+```solidity
+function _indicativeQuote(PoolKey calldata, PoolId poolId, bool zeroForOne, int256 amountSpecified, bytes calldata)
+        internal
+        virtual
+        returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolKey` |  |
+| poolId | `PoolId` |  |
+| zeroForOne | `bool` |  |
+| amountSpecified | `int256` |  |
+| _ | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_revertifoutofgas-uint256"></a>
+
+### _revertIfOutOfGas
+
+Reverts `QuoteOutOfGas` when a failed inner call looks like it ran out of gas
+
+<i>
+
+Running out of gas is the caller's gas limit, not an unpriceable swap, so it must not be reported as "no
+quote" (that would also mislead `eth_estimateGas`). The EVM gives no direct signal, so this checks how much
+gas came back. Each call frame keeps 1/64 of its gas when it forwards a call, so when the gas runs out `d`
+calls below this frame, roughly `d/64` of `gasBefore` comes back, and the frames in between may turn the
+empty revert into their own error (V3's `UnexpectedQuoteBehavior`). Hence the revert data is ignored and
+the threshold is `gasBefore / 8`, which covers about seven nested calls. A failure that legitimately spends
+seven eighths of the gas before reverting is also reported as out of gas; routers treat either revert as
+the absence of a quote.
+
+</i>
+
+```solidity
+function _revertIfOutOfGas(uint256 gasBefore) internal view;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| gasBefore | `uint256` |  |
+
+<a id="_reserves-poolid"></a>
+
+### _reserves
+
+The external liquidity source's reserves for `poolId`, in the V4 pool's token order
+
+<i>
+
+Must be a view; implementations that cannot read their source in a view revert `HookStatsNotSupported`
+and return `false` from `_supportsHookStats`.
+
+</i>
+
+```solidity
+function _reserves(PoolId poolId) internal view virtual returns (uint256 amount0, uint256 amount1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amount0 | `uint256` |  |
+| amount1 | `uint256` |  |
+
+<a id="_effectiveliquidity-poolid"></a>
+
+### _effectiveLiquidity
+
+Immediately swappable liquidity for `poolId`; defaults to `_reserves`
+
+```solidity
+function _effectiveLiquidity(PoolId poolId) internal view virtual returns (uint256 amount0, uint256 amount1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amount0 | `uint256` |  |
+| amount1 | `uint256` |  |
+
+<a id="_supportshookstats"></a>
+
+### _supportsHookStats
+
+Whether the hook reports URC-3 stats (advertised through ERC-165)
+
+```solidity
+function _supportsHookStats() internal view virtual returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_requireownpool-poolkey"></a>
+
+### _requireOwnPool
+
+Resolves `key` to its pool ID, reverting unless it is an initialized pool of this hook
+
+<i>
+
+A pool can only be initialized with this hook through `beforeInitialize`, which every implementation
+uses to accept or reject it, so an initialized pool with `key.hooks == this` is one of ours.
+
+</i>
+
+```solidity
+function _requireOwnPool(PoolKey calldata key) internal view returns (PoolId poolId);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| key | `PoolKey` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
 
 <a id="quote-bool-int256-poolid"></a>
 
@@ -226,8 +617,8 @@ function getProtocolFee(PoolKey calldata key) external view virtual returns (uin
 
 <i>
 
-True for IERC165 and IV4ProtocolFeeRuleset. V4FeePolicy reads the protocol fee from the hook only when the
-hook declares IV4ProtocolFeeRuleset.
+True for IERC165, IV4ProtocolFeeRuleset and IALFHook (URC-4), and for IHookStats (URC-3) unless the hook
+opts out. V4FeePolicy reads the protocol fee from the hook only when the hook declares IV4ProtocolFeeRuleset.
 
 </i>
 
@@ -449,6 +840,28 @@ function _processAmounts(uint256 amountIn, uint256 amountOut, bool exactInput)
 | ---- | ---- | ----------- |
 | unspecifiedDelta | `int128` |  |
 
+<a id="_toint128-uint256"></a>
+
+### _toInt128
+
+`uint256` to `int128`, reverting rather than truncating (URC-2 forbids silent truncation)
+
+```solidity
+function _toInt128(uint256 value) internal pure returns (int128);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| value | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `int128` |  |
+
 <a id="_internalsettle-poolkey-swapparams"></a>
 
 ### _internalSettle
@@ -511,5 +924,23 @@ Required for handling native ETH transfers during swap operations
 
 ```solidity
 receive() external payable virtual;
+```
+
+## Errors
+
+### HookStatsNotSupported
+
+The hook does not report URC-3 stats (its liquidity source cannot be read in a view)
+
+```solidity
+error HookStatsNotSupported();
+```
+
+### QuoteOutOfGas
+
+An indicative quote ran out of gas inside its liquidity source
+
+```solidity
+error QuoteOutOfGas();
 ```
 

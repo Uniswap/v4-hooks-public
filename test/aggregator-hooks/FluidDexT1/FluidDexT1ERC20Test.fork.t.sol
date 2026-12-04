@@ -349,4 +349,30 @@ contract FluidDexT1ERC20ForkedTest is Test {
     }
 
     receive() external payable {}
+
+    // ─────────────────────────── URC-4 isLive ───────────────────────────
+
+    /// @dev Fluid paused swaps and arbitrage on most mainnet DEX T1 pools on 2026-11-26 (USDC/USDT at block 26501519,
+    ///      the rest at 26501754). Override with FLUID_DEX_T1_PAUSED_BLOCK for another pool.
+    uint256 internal constant DEFAULT_PAUSED_BLOCK = 26_501_800;
+
+    /// @dev Ground truth from the pool itself: a direct `swapIn` reverts `FluidDexError(DexT1__SwapAndArbitragePaused)`
+    ///      only while swaps are paused (otherwise it fails later, on the token transfer).
+    function _poolRejectsSwapsAsPaused() internal returns (bool) {
+        (bool ok, bytes memory ret) =
+            address(fluidPool).call(abi.encodeCall(IFluidDexT1.swapIn, (true, swapAmount0, 0, address(this))));
+        return !ok && keccak256(ret) == keccak256(abi.encodeWithSignature("FluidDexError(uint256)", uint256(51043)));
+    }
+
+    /// @dev `isLive` agrees with the pool at the fork block and after Fluid's real pause: the hook reads the same flag
+    ///      the pool's swap checks, so this pins the storage slot and bit against the deployed bytecode.
+    function test_isLive_matchesPoolPauseState() public {
+        assertEq(hook.isLive(), !_poolRejectsSwapsAsPaused(), "fork block");
+
+        vm.makePersistent(address(hook));
+        vm.rollFork(vm.envOr("FLUID_DEX_T1_PAUSED_BLOCK", DEFAULT_PAUSED_BLOCK));
+        bool paused = _poolRejectsSwapsAsPaused();
+        assertEq(hook.isLive(), !paused, "after Fluid's pause");
+        if (fluidPoolAddress == 0x667701e51B4D1Ca244F17C78F7aB8744B4C99F9B) assertTrue(paused, "USDC/USDT paused");
+    }
 }

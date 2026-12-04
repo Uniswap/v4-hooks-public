@@ -5,7 +5,7 @@ description: "Singleton Uniswap V4 hook that routes gem ↔ stable swaps through
 
 # LitePSMAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/b36b0f50620030b74dcf6b3238a778284b6ca6dc/src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/337efe299ff3dce4347c4e7765c1b94a1721710c/src/aggregator-hooks/implementations/LitePSM/LitePSMAggregator.sol)
 
 **Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook)
 
@@ -30,6 +30,18 @@ tin  = fee on gem→stable (sellGem); tout = fee on stable→gem (buyGem). Both 
 
 ```solidity
 uint256 private constant WAD = 1e18;
+```
+
+### HALTED
+
+<i>
+
+The value of `tin` / `tout` at which the PSM halts `sellGem` / `buyGem` (`DssLitePsm.HALTED`)
+
+</i>
+
+```solidity
+uint256 private constant HALTED = type(uint256).max;
 ```
 
 ### litePSM
@@ -107,11 +119,42 @@ constructor(IPoolManager _manager, ILitePSM _litePSM, address _stableToken)
 | _litePSM | `ILitePSM` | The LitePSM or LitePSMWrapper contract |
 | _stableToken | `address` | The stable token address — USDS for LitePSMWrapper, DAI for LitePSM-DAI-USDC (18 decimals) |
 
+<a id="islive"></a>
+
+### isLive
+
+Whether the hook is generally live and accepting swaps
+
+<i>
+
+Not live only when both directions are halted (`tin == tout == HALTED`). With one direction halted the
+hook still swaps the other; quotes for the halted direction return `0`.
+
+</i>
+
+```solidity
+function isLive() external view override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
 <a id="pseudototalvaluelocked-poolid"></a>
 
 ### pseudoTotalValueLocked
 
 Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the aggregated pool
+
+<i>
+
+Implementations that report URC-3 stats implement this as a `view` returning `_reserves(poolId)`; those
+whose source can only be read through non-view calls keep a non-view implementation and opt out of URC-3
+(see `_supportsHookStats`).
+
+</i>
 
 ```solidity
 function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1);
@@ -129,6 +172,36 @@ function pseudoTotalValueLocked(PoolId poolId) external view override returns (u
 | ---- | ---- | ----------- |
 | amount0 | `uint256` | The amount of token0 in the aggregated pool |
 | amount1 | `uint256` | The amount of token1 in the aggregated pool |
+
+<a id="_reserves-poolid"></a>
+
+### _reserves
+
+The external liquidity source's reserves for `poolId`, in the V4 pool's token order
+
+<i>
+
+URC-3 accounting basis: the gem side is the gem held in the PSM's pocket; the stable side is the PSM's
+`buf` (pre-minted stable buffer, the capacity a gem sale can draw), not a token balance.
+
+</i>
+
+```solidity
+function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amount0 | `uint256` |  |
+| amount1 | `uint256` |  |
 
 <a id="getprotocolfee-poolkey"></a>
 

@@ -30,6 +30,10 @@ import {RevertingMockTempoExchange} from "./mocks/RevertingMockTempoExchange.sol
 /// @dev Uses mock contracts since Tempo is a separate chain
 /// @dev Heavy external-integration suite; pinned low to keep CI fast (global default is raised in foundry.toml).
 /// forge-config: default.fuzz.runs = 10
+import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
+import {BaseAggregatorHook} from "../../../src/aggregator-hooks/BaseAggregatorHook.sol";
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+
 contract TempoExchangeTest is Test {
     using PoolIdLibrary for PoolKey;
     using CurrencyLibrary for Currency;
@@ -828,4 +832,27 @@ contract TempoExchangeTest is Test {
     }
 
     receive() external payable {}
+
+    // ========== URC-3 / URC-4 ==========
+
+    /// @dev Tempo opts out of URC-3 (the exchange's balances are shared by every pair), advertises URC-4, and the
+    ///      indicative quote equals `quote`.
+    function test_urc_noHookStats_indicativeQuote() public {
+        assertFalse(hook.supportsInterface(type(IHookStats).interfaceId), "IHookStats");
+        assertTrue(hook.supportsInterface(type(IALFHook).interfaceId), "IALFHook");
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getReserves(poolKey);
+        vm.expectRevert(BaseAggregatorHook.HookStatsNotSupported.selector);
+        hook.getEffectiveLiquidity(poolKey);
+        // pseudoTotalValueLocked keeps reporting the exchange's balances
+        hook.pseudoTotalValueLocked(poolId);
+
+        bool zeroForOne = true;
+        int256 amountSpecified = -int256(SWAP_AMOUNT);
+        assertEq(
+            hook.getIndicativeQuote(poolKey, zeroForOne, amountSpecified, ""),
+            hook.quote(zeroForOne, amountSpecified, poolId),
+            "indicative quote"
+        );
+    }
 }

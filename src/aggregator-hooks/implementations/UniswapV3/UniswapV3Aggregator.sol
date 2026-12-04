@@ -54,6 +54,8 @@ contract UniswapV3Aggregator is BaseAggregatorHook, IUniswapV3SwapCallback {
     error PairAlreadyHasCanonicalPool(PoolId existingPoolId);
     error QuoteRevert(int256 amount0Delta, int256 amount1Delta);
     error UnexpectedQuoteBehavior();
+    /// @notice The pool cannot fill the specified amount before reaching the price limit
+    error PartialFill();
 
     /// @param manager PoolManager
     /// @param factory_ Uniswap V3 factory (fee-tier `getPool`)
@@ -112,6 +114,11 @@ contract UniswapV3Aggregator is BaseAggregatorHook, IUniswapV3SwapCallback {
 
         bytes memory revertData = _quoteViaPoolCallRevertData(poolAddr, zeroToOne, v3AmountSpecified, poolId);
         (int256 amount0Delta, int256 amount1Delta) = _decodeQuoteRevert(revertData);
+        // The pool stops at the price limit and fills what it can. The swap reverts unless the specified side is
+        // filled in full (exact-out: `_conductSwap`'s output check; exact-in: the unspent input leaves the hook's
+        // delta unsettled), so the quote must too.
+        int256 specifiedDelta = zeroToOne == exactInput ? amount0Delta : amount1Delta;
+        if (specifiedDelta != v3AmountSpecified) revert PartialFill();
         return _unspecifiedSideFromQuoteDeltas(zeroToOne, exactInput, amount0Delta, amount1Delta);
     }
 
@@ -158,6 +165,23 @@ contract UniswapV3Aggregator is BaseAggregatorHook, IUniswapV3SwapCallback {
 
     /// @inheritdoc BaseAggregatorHook
     function pseudoTotalValueLocked(PoolId poolId) external view override returns (uint256 amount0, uint256 amount1) {
+        return _reserves(poolId);
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev A quote walks one tick range at a time, so its gas grows with the size; 3,000,000 covers multi-tick quotes
+    ///      on deep pools (about 1,000 WETH on mainnet USDC/WETH 0.05%). Larger quotes revert `QuoteOutOfGas` under
+    ///      this limit.
+    function maxGas() external pure override returns (uint32) {
+        return 3_000_000;
+    }
+
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev URC-3 accounting basis: the external pool's token balances, which include uncollected LP and protocol
+    ///      fees, principal of burned but uncollected positions, and liquidity outside the current tick; effective
+    ///      liquidity reports the same values, so it overstates what a swap can take (a pool whose positions are all
+    ///      burned still reports its uncollected tokens).
+    function _reserves(PoolId poolId) internal view override returns (uint256 amount0, uint256 amount1) {
         address poolAddr = poolIdToExternalPool[poolId];
         if (poolAddr == address(0)) revert PoolDoesNotExist();
         PoolKey storage poolKey = _canonicalPoolKeyByAddress[poolAddr];

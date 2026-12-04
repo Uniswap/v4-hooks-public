@@ -35,6 +35,9 @@ import {DeployPermit2} from "../../../lib/uniswapx/test/util/DeployPermit2.sol";
 /// @dev Deploys the canonical Permit2 and a real ExclusiveDutchOrderReactor locally (no fork required). A V4 swap
 ///      against the hook calls the reactor's executeWithCallback; the reactor resolves the order (applying
 ///      Dutch decay) and the hook sources the output from the PoolManager during reactorCallback.
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+import {ExclusivityLib} from "../../../lib/uniswapx/src/lib/ExclusivityLib.sol";
+
 contract UniswapXAggregatorIntegrationTest is Test, DeployPermit2 {
     using PoolIdLibrary for PoolKey;
     using ExclusiveDutchOrderLib for ExclusiveDutchOrder;
@@ -420,4 +423,228 @@ contract UniswapXAggregatorIntegrationTest is Test, DeployPermit2 {
     }
 
     receive() external payable {}
+
+    // ─────────────────────────── URC-4 indicative quotes ───────────────────────────
+
+    function _fundMaker(uint256 inAmt) internal {
+        tokenA.mint(maker, inAmt);
+        vm.prank(maker);
+        tokenA.approve(address(permit2), type(uint256).max);
+    }
+
+    /// @dev For a real, fillable order the indicative quote equals `quoteWithHookData` in both modes.
+    function test_urc_indicativeQuote_matchesQuoteWithHookData() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(inAmt);
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        assertEq(
+            hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt), hookData),
+            hook.quoteWithHookData(zeroForOne, -int256(outAmt), key.toId(), hookData),
+            "exact-in"
+        );
+        assertEq(
+            hook.getIndicativeQuote(key, zeroForOne, int256(inAmt), hookData),
+            hook.quoteWithHookData(zeroForOne, int256(inAmt), key.toId(), hookData),
+            "exact-out"
+        );
+    }
+
+    /// @dev The wrong direction for the order is a caller error: the fill would revert with the same mismatch.
+    function test_urc_indicativeQuote_wrongDirection_reverts() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(inAmt);
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        vm.expectRevert(UniswapXAggregator.OrderInputMismatch.selector);
+        hook.getIndicativeQuote(key, !zeroForOne, -int256(outAmt), hookData);
+    }
+
+    /// @dev An amount the order cannot serve is "no quote" (0).
+    function test_urc_indicativeQuote_unservableAmount_returnsZero() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(inAmt);
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt / 2), hookData), 0, "input below the order");
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, int256(inAmt + 1), hookData), 0, "output above the order");
+    }
+
+    /// @dev An order the reactor cannot resolve is an invalid payload: URC-4 asks for a revert, not a 0 quote.
+    function test_urc_indicativeQuote_unfundedMaker_reverts() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        vm.expectRevert();
+        hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt), hookData);
+    }
+
+    /// @dev An expired order is a stale payload: Permit2's `SignatureExpired` is re-raised.
+    function test_urc_indicativeQuote_expiredOrder_revertsSignatureExpired() public {
+        uint256 inAmt = 100 ether;
+        uint256 outAmt = 99 ether;
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(inAmt);
+        bytes memory hookData =
+            _hookData(_buildOrder(address(tokenA), inAmt, inAmt, address(tokenB), outAmt, outAmt, 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        uint256 deadline = block.timestamp + 1000;
+        vm.warp(deadline + 1);
+        vm.expectRevert(abi.encodeWithSignature("SignatureExpired(uint256)", deadline));
+        hook.getIndicativeQuote(key, zeroForOne, -int256(outAmt), hookData);
+    }
+
+    /// @dev An order for a different reactor could never be filled by this hook.
+    function test_urc_indicativeQuote_otherReactor_reverts() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        ExclusiveDutchOrder memory order =
+            _buildOrder(address(tokenA), 100 ether, 100 ether, address(tokenB), 99 ether, 99 ether, 0);
+        order.info.reactor = IReactor(makeAddr("otherReactor"));
+        bytes memory hookData = abi.encode(SignedOrder({order: abi.encode(order), sig: ""}));
+        vm.expectRevert(UniswapXAggregator.OrderReactorMismatch.selector);
+        hook.getIndicativeQuote(key, true, -int256(99 ether), hookData);
+    }
+
+    /// @dev Bytes that name this reactor (so they pass `getReactor`) but that the reactor cannot decode as an order:
+    ///      the reactor reverts with no data, which URC-4 requires to surface as `MalformedHookData`.
+    function test_urc_indicativeQuote_undecodableOrder_malformed() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        bytes memory order = abi.encode(uint256(32), uint256(32), address(reactor));
+        bytes memory hookData = abi.encode(SignedOrder({order: order, sig: ""}));
+        vm.expectRevert(IALFHook.MalformedHookData.selector);
+        hook.getIndicativeQuote(key, true, -int256(99 ether), hookData);
+    }
+
+    // ─────────────────────── Quotes resolve with the hook as the filler ───────────────────────
+
+    uint256 constant EX_IN = 100 ether;
+    uint256 constant EX_OUT = 99 ether;
+
+    /// @dev An open-price order (no decay) whose exclusivity window is still running (it ends at `decayStartTime`,
+    ///      which is now).
+    function _exclusiveOrder(address exclusive, uint256 overrideBps)
+        internal
+        view
+        returns (ExclusiveDutchOrder memory order)
+    {
+        order = _buildOrder(address(tokenA), EX_IN, EX_IN, address(tokenB), EX_OUT, EX_OUT, 0);
+        order.exclusiveFiller = exclusive;
+        order.exclusivityOverrideBps = overrideBps;
+    }
+
+    /// @dev Fill `hookData` through the hook with `amountSpecified`, funding alice with exactly `aliceIn` of tokenB.
+    function _fill(PoolKey memory key, bytes memory hookData, int256 amountSpecified, uint256 aliceIn) internal {
+        tokenB.mint(address(poolManager), 1000 ether);
+        tokenB.mint(alice, aliceIn);
+        vm.prank(alice);
+        tokenB.approve(address(swapRouter), type(uint256).max);
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+        vm.prank(alice);
+        swapRouter.swap(
+            key,
+            SwapParams({
+                zeroForOne: zeroForOne,
+                amountSpecified: amountSpecified,
+                sqrtPriceLimitX96: zeroForOne ? MIN_PRICE : MAX_PRICE
+            }),
+            SafePoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
+            hookData
+        );
+    }
+
+    /// @dev Strict exclusivity (no override) to this hook: the quote resolves the order's own amounts, as the fill
+    ///      does (with OrderQuoter as the filler it reverted `NoExclusiveOverride`).
+    function test_quoteAsFiller_exclusiveToHook_noOverride_matchesFill() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(EX_IN);
+        bytes memory hookData = _hookData(_exclusiveOrder(address(hook), 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, -int256(EX_OUT), hookData), EX_IN, "indicative exact-in");
+        assertEq(hook.quoteWithHookData(zeroForOne, -int256(EX_OUT), key.toId(), hookData), EX_IN, "exact-in");
+        assertEq(hook.getIndicativeQuote(key, zeroForOne, int256(EX_IN), hookData), EX_OUT, "indicative exact-out");
+
+        _fill(key, hookData, -int256(EX_OUT), EX_OUT);
+        assertEq(tokenA.balanceOf(alice), EX_IN, "alice received the quoted input");
+        assertEq(tokenB.balanceOf(maker), EX_OUT, "maker received the order output");
+    }
+
+    /// @dev Exclusivity to this hook with an override: the quote is not scaled by the override, as the fill is not.
+    function test_quoteAsFiller_exclusiveToHook_withOverride_notScaled() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(EX_IN);
+        bytes memory hookData = _hookData(_exclusiveOrder(address(hook), 100));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        uint256 quoted = hook.getIndicativeQuote(key, zeroForOne, int256(EX_IN), hookData);
+        assertEq(quoted, EX_OUT, "exact-out quote at the order's output");
+
+        _fill(key, hookData, int256(EX_IN), quoted);
+        assertEq(tokenB.balanceOf(alice), 0, "alice paid exactly the quote");
+        assertEq(tokenA.balanceOf(alice), EX_IN, "alice received the order input");
+    }
+
+    /// @dev Exclusivity to another filler without an override: neither the quote nor the fill can go through.
+    function test_quoteAsFiller_exclusiveToOther_noOverride_reverts() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(EX_IN);
+        bytes memory hookData = _hookData(_exclusiveOrder(makeAddr("otherFiller"), 0));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        vm.expectRevert(ExclusivityLib.NoExclusiveOverride.selector);
+        hook.getIndicativeQuote(key, zeroForOne, -int256(EX_OUT), hookData);
+        vm.expectRevert(ExclusivityLib.NoExclusiveOverride.selector);
+        hook.quoteWithHookData(zeroForOne, -int256(EX_OUT), key.toId(), hookData);
+    }
+
+    /// @dev Exclusivity to another filler with a 1% override: the quote includes the override, and the fill charges
+    ///      exactly the quote.
+    function test_quoteAsFiller_exclusiveToOther_withOverride_matchesFill() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(EX_IN);
+        bytes memory hookData = _hookData(_exclusiveOrder(makeAddr("otherFiller"), 100));
+        bool zeroForOne = _zeroForOne(key, Currency.wrap(address(tokenB)));
+
+        uint256 quoted = hook.getIndicativeQuote(key, zeroForOne, int256(EX_IN), hookData);
+        assertEq(quoted, EX_OUT * 10_100 / 10_000, "exact-out quote includes the override");
+
+        _fill(key, hookData, int256(EX_IN), quoted);
+        assertEq(tokenB.balanceOf(alice), 0, "alice paid exactly the quote");
+        assertEq(tokenB.balanceOf(maker), quoted, "maker received the overridden output");
+    }
+
+    /// @dev Calling `resolveAsFiller` directly only reverts with the resolved order; the maker's Permit2 transfer and
+    ///      the quoting flag are rolled back, so a fill right after still works.
+    function test_resolveAsFiller_directCall_revertsWithoutSideEffects() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        _fundMaker(EX_IN);
+        ExclusiveDutchOrder memory order = _exclusiveOrder(address(0), 0);
+        SignedOrder memory signed = SignedOrder({order: abi.encode(order), sig: _sign(order)});
+
+        (bool ok, bytes memory ret) = address(hook).call(abi.encodeCall(UniswapXAggregator.resolveAsFiller, (signed)));
+        assertFalse(ok, "always reverts");
+        assertEq(bytes4(ret), UniswapXAggregator.OrderResolved.selector, "reverts with the resolved order");
+        assertEq(tokenA.balanceOf(maker), EX_IN, "maker keeps the input");
+        assertEq(tokenA.balanceOf(address(hook)), 0, "hook holds nothing");
+
+        _fill(key, abi.encode(signed), -int256(EX_OUT), EX_OUT);
+        assertEq(tokenA.balanceOf(alice), EX_IN, "fill after the quote");
+    }
 }

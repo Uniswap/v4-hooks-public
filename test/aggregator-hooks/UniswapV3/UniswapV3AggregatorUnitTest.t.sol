@@ -21,6 +21,10 @@ import {Deploy} from "@uniswap/v4-periphery/test/shared/Deploy.sol";
 
 /// @dev Heavy external-integration suite; pinned low to keep CI fast (global default is raised in foundry.toml).
 /// forge-config: default.fuzz.runs = 10
+import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
+import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
+import {BaseAggregatorHook} from "../../../src/aggregator-hooks/BaseAggregatorHook.sol";
+
 contract UniswapV3AggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
 
@@ -315,4 +319,69 @@ contract UniswapV3AggregatorUnitTest is Test {
     }
 
     receive() external payable {}
+
+    // ========== URC-3 / URC-4 ==========
+
+    /// @dev URC-3 stats equal `pseudoTotalValueLocked` (effective liquidity within them), both interfaces are
+    ///      advertised, and the URC-4 indicative quote equals `quote`.
+    function test_urc_statsAndIndicativeQuote() public {
+        (uint256 r0, uint256 r1) = hook.getReserves(poolKey);
+        (uint256 p0, uint256 p1) = hook.pseudoTotalValueLocked(poolId);
+        assertEq(r0, p0, "reserve0");
+        assertEq(r1, p1, "reserve1");
+        (uint256 e0, uint256 e1) = hook.getEffectiveLiquidity(poolKey);
+        assertLe(e0, r0, "effective0");
+        assertLe(e1, r1, "effective1");
+        assertEq(hook.hook(), address(hook));
+        assertTrue(hook.supportsInterface(type(IHookStats).interfaceId), "IHookStats");
+        assertTrue(hook.supportsInterface(type(IALFHook).interfaceId), "IALFHook");
+
+        bool zeroForOne = true;
+        int256 amountSpecified = -int256(100 ether);
+        assertEq(
+            hook.getIndicativeQuote(poolKey, zeroForOne, amountSpecified, ""),
+            hook.quote(zeroForOne, amountSpecified, poolId),
+            "indicative quote"
+        );
+    }
+
+    /// @dev A pool that reaches its price limit before filling the specified amount: `quote` reverts like the swap,
+    ///      and the indicative quote reports `0` (URC-4: an amount the hook cannot serve), in both directions.
+    function test_quote_underfill_revertsAndIndicativeZero() public {
+        extPool.setIsUnderfill(true);
+        int256[2] memory amounts = [-int256(100 ether), int256(99 ether)];
+        for (uint256 i; i < 2; ++i) {
+            for (uint256 d; d < 2; ++d) {
+                bool zeroForOne = d == 0;
+                vm.expectRevert(UniswapV3Aggregator.PartialFill.selector);
+                hook.quote(zeroForOne, amounts[i], poolId);
+                assertEq(hook.getIndicativeQuote(poolKey, zeroForOne, amounts[i], ""), 0, "indicative");
+            }
+        }
+    }
+
+    function test_swapExactInput_underfill_reverts() public {
+        extPool.setIsUnderfill(true);
+
+        vm.prank(alice);
+        vm.expectRevert();
+        swapRouter.swap(
+            poolKey,
+            SwapParams({zeroForOne: true, amountSpecified: -int256(100 ether), sqrtPriceLimitX96: MIN_PRICE}),
+            SafePoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
+            ""
+        );
+    }
+
+    /// @dev The gas runs out inside the external pool (one call below `quote`), which V3 reports as
+    ///      `UnexpectedQuoteBehavior`: the indicative quote still reverts `QuoteOutOfGas` rather than returning `0`.
+    function test_indicativeQuote_poolOutOfGas_reverts() public {
+        extPool.setBurnsAllGas(true);
+        vm.expectRevert(BaseAggregatorHook.QuoteOutOfGas.selector);
+        hook.getIndicativeQuote{gas: 3_000_000}(poolKey, true, -int256(100 ether), "");
+    }
+
+    function test_maxGas() public view {
+        assertEq(hook.maxGas(), 3_000_000);
+    }
 }

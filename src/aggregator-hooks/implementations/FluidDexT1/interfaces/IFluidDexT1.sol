@@ -65,4 +65,9 @@ interface IFluidDexT1 {
         external
         payable
         returns (uint256 amountIn_);
+
+    /// @notice Reads a raw storage slot of the pool
+    /// @param slot_ The storage slot
+    /// @return result_ The slot's value
+    function readFromStorage(bytes32 slot_) external view returns (uint256 result_);
 }
