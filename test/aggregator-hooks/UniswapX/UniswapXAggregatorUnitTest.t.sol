@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.26;
 
 import "forge-std/Test.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
@@ -21,6 +21,15 @@ import {MockUniswapXReactor} from "./mocks/MockUniswapXReactor.sol";
 import {MockMaliciousUniswapXReactor} from "./mocks/MockMaliciousUniswapXReactor.sol";
 import {MockV4FeeAdapter} from "../mocks/MockV4FeeAdapter.sol";
 import {BaseHookDataAggregator} from "../../../src/aggregator-hooks/BaseHookDataAggregator.sol";
+
+import {ERC165Checker} from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
+import {V4FeePolicy} from "@protocol-fees/feeAdapters/V4FeePolicy.sol";
+import {V4AggregatorHookRuleset} from "@protocol-fees/feeAdapters/rulesets/V4AggregatorHookRuleset.sol";
+import {IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
+import {
+    IV4AggregatorHookRuleset,
+    AGGREGATOR_HOOK_RULESET_KEY
+} from "@protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
 
 contract UniswapXAggregatorUnitTest is Test {
     using PoolIdLibrary for PoolKey;
@@ -738,4 +747,23 @@ contract UniswapXAggregatorUnitTest is Test {
     }
 
     receive() external payable {}
+
+    // ─────────────────────────── Protocol fee ruleset ───────────────────────────
+
+    /// @dev UniswapX pools have no protocol fee: the hook declares IV4ProtocolFeeRuleset but returns 0, so neither the
+    ///      policy's aggregator ruleset nor its default fee applies.
+    function test_getProtocolFee_zeroEvenWithAggregatorRuleset() public {
+        PoolKey memory key = _initPool(Currency.wrap(address(tokenA)), Currency.wrap(address(tokenB)));
+        V4FeePolicy policy = new V4FeePolicy(address(this), address(this));
+        policy.setProtocolFeeRuleset(
+            AGGREGATOR_HOOK_RULESET_KEY,
+            new V4AggregatorHookRuleset(1000, 300, new IV4AggregatorHookRuleset.CurrencyId[](0))
+        );
+        policy.setDefaultFee((100 << 12) | 100);
+
+        assertTrue(ERC165Checker.supportsInterface(address(hook), type(IV4ProtocolFeeRuleset).interfaceId));
+        vm.prank(address(policy));
+        assertEq(hook.getProtocolFee(key), 0);
+        assertEq(policy.computeFee(key), 0);
+    }
 }

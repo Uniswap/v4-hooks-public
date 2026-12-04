@@ -17,12 +17,23 @@ import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {DeltaResolver} from "@uniswap/v4-periphery/src/base/DeltaResolver.sol";
 import {IAggregatorHook} from "./interfaces/IAggregatorHook.sol";
 import {ProtocolFees} from "./ProtocolFees.sol";
-import {IFeeClassifiedHook} from "@protocol-fees/interfaces/IFeeClassifiedHook.sol";
+import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+import {IV4FeePolicy, IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
+import {AGGREGATOR_HOOK_RULESET_KEY} from "@protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
 
 /// @title BaseAggregatorHook
 /// @notice Abstract contract for implementing aggregator hooks in Uniswap V4
-/// @dev Implements the IAggregatorHook interface, leverages the ProtocolFees contract, and extends the BaseHook contract
-abstract contract BaseAggregatorHook is IAggregatorHook, IFeeClassifiedHook, ProtocolFees, BaseHook, DeltaResolver {
+/// @dev Implements the IAggregatorHook interface, leverages the ProtocolFees contract, and extends the BaseHook contract.
+///      Declares IV4ProtocolFeeRuleset through ERC165, so V4FeePolicy reads the protocol fee of the hook's pools from
+///      `getProtocolFee`, which forwards to the aggregator hook ruleset of the policy.
+abstract contract BaseAggregatorHook is
+    IAggregatorHook,
+    IV4ProtocolFeeRuleset,
+    IERC165,
+    ProtocolFees,
+    BaseHook,
+    DeltaResolver
+{
     using CurrencyLibrary for Currency;
     using PoolIdLibrary for PoolKey;
     using SafeERC20 for IERC20;
@@ -88,9 +99,28 @@ abstract contract BaseAggregatorHook is IAggregatorHook, IFeeClassifiedHook, Pro
         permissions.beforeAddLiquidity = true;
     }
 
-    /// @inheritdoc IFeeClassifiedHook
-    function protocolFeeFlags() external view virtual override returns (uint256) {
-        return 1 << 11;
+    /// @inheritdoc IV4ProtocolFeeRuleset
+    /// @dev V4FeePolicy calls this for a pool of the hook when the policy has no ruleset for the hook itself. The hook
+    ///      forwards to the ruleset that the caller (the policy) has at AGGREGATOR_HOOK_RULESET_KEY, so a later change of
+    ///      that ruleset applies to the hook. Returns zero if the policy has no ruleset at the key. The ruleset gives the
+    ///      fee before the hook applies `protocolFeeMultiplier`.
+    ///      A call from an account that is not a policy reverts, or returns a fee that the caller chooses. To read the
+    ///      protocol fee of a pool, call `V4FeeAdapter.getFee` or `V4FeePolicy.computeFee`, not the hook.
+    ///      The ruleset at the key sees the hook, not the policy, as `msg.sender`. It must not read the policy from
+    ///      `msg.sender`, as V4PairHookRuleset does: that ruleset calls `computeFee` on the hook, which reverts, and then
+    ///      every fee update of the hook's pools reverts. V4AggregatorHookRuleset reads only the key and the hook's
+    ///      `protocolFeeMultiplier`.
+    function getProtocolFee(PoolKey calldata key) external view virtual returns (uint24) {
+        IV4ProtocolFeeRuleset ruleset = IV4FeePolicy(msg.sender).rulesets(AGGREGATOR_HOOK_RULESET_KEY);
+        if (address(ruleset) == address(0)) return 0;
+        return ruleset.getProtocolFee(key);
+    }
+
+    /// @inheritdoc IERC165
+    /// @dev True for IERC165 and IV4ProtocolFeeRuleset. V4FeePolicy reads the protocol fee from the hook only when the
+    ///      hook declares IV4ProtocolFeeRuleset.
+    function supportsInterface(bytes4 interfaceId) public view virtual override returns (bool) {
+        return interfaceId == type(IV4ProtocolFeeRuleset).interfaceId || interfaceId == type(IERC165).interfaceId;
     }
 
     /// @notice Abstract function for contracts to implement conducting the swap on the aggregated liquidity source
