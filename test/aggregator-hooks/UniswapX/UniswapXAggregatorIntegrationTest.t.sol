@@ -18,6 +18,7 @@ import {SafePoolSwapTest} from "../shared/SafePoolSwapTest.sol";
 import {UniswapXAggregator} from "../../../src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol";
 import {IALFHook, MissingHookData, MalformedHookData} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
 import {MockV4FeeAdapter} from "../mocks/MockV4FeeAdapter.sol";
+import {IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
 import {IReactor as IBriefcaseReactor} from "@uniswapx/interfaces/IReactor.sol";
 
 // Real UniswapX contracts (brought in as the lib/uniswapx submodule). Uses the ExclusiveDutchOrderReactor —
@@ -722,6 +723,7 @@ contract UniswapXAggregatorIntegrationTest is Test, DeployPermit2 {
     function test_supportsInterface_alfHookAndErc165() public view {
         assertTrue(hook.supportsInterface(type(IALFHook).interfaceId), "IALFHook");
         assertTrue(hook.supportsInterface(0x01ffc9a7), "ERC-165");
+        assertTrue(hook.supportsInterface(type(IV4ProtocolFeeRuleset).interfaceId), "IV4ProtocolFeeRuleset");
         assertFalse(hook.supportsInterface(0xffffffff), "0xffffffff must be false");
     }
 

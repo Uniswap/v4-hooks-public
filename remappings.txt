@@ -15,3 +15,4 @@ v4-core/=lib/v4-core/src/
 @uniswapx/=lib/uniswapx/src/
 permit2/=lib/v4-periphery/lib/permit2/
 openzeppelin-contracts/=lib/v4-periphery/lib/permit2/lib/openzeppelin-contracts/contracts/
+lib/protocol-fees/:openzeppelin-contracts/=lib/openzeppelin-contracts/

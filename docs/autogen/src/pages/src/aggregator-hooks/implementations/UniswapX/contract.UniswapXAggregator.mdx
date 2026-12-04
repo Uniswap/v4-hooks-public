@@ -5,7 +5,7 @@ description: "Uniswap V4 hook whose \"liquidity source\" is a single UniswapX or
 
 # UniswapXAggregator
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/7d52d3c628350e217f8485311543e25cb974f5a1/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/a7ef85ed23fff36476230b537112a7fd989ab36f/src/aggregator-hooks/implementations/UniswapX/UniswapXAggregator.sol)
 
 **Inherits:** [BaseHookDataAggregator](/src/aggregator-hooks/abstract.BaseHookDataAggregator), IReactorCallback, [IALFHook](/src/aggregator-hooks/interfaces/interface.IALFHook)
 
@@ -60,8 +60,8 @@ returns (0, 0) since an all-or-nothing order fill has no price axis to simulate 
 
 <i>
 
-This hook opts out of protocol-fee classification: `protocolFeeFlags` returns 0, so pools using it
-are not subject to a protocol fee.
+Pools using this hook are not subject to a protocol fee: `getProtocolFee` returns 0 rather than forwarding
+to the policy's aggregator hook ruleset.
 
 </i>
 
@@ -157,28 +157,35 @@ constructor(IPoolManager _manager, IReactor _reactor, address _weth)
 | _reactor | `IReactor` |  |
 | _weth | `address` |  |
 
-<a id="protocolfeeflags"></a>
+<a id="getprotocolfee-poolkey"></a>
 
-### protocolFeeFlags
+### getProtocolFee
 
-Returns the hook's self-reported behavioral flags.
+Returns the protocol fee of a pool.
 
 <i>
 
-Return 0 to indicate no self-classification (falls through to defaultFee).
-The bitfield is opaque to the policy; see the governance guide for active conventions.
+UniswapX pools have no protocol fee (the hook fills an order at its signed price), so the hook does not
+forward to the aggregator hook ruleset. Governance can still set a ruleset for the hook address on the
+policy.
 
 </i>
 
 ```solidity
-function protocolFeeFlags() external pure override returns (uint256);
+function getProtocolFee(PoolKey calldata) external pure override returns (uint24);
 ```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolKey` | The key of the pool. |
 
 **Returns**
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| &lt;none&gt; | `uint256` |  |
+| &lt;none&gt; | `uint24` | The protocol fee, in pips. The lower 12 bits are the fee of a zeroForOne swap, and<br/>the upper 12 bits are the fee of a oneForZero swap. |
 
 <a id="_rawquotewithhookdata-bool-int256-poolid-bytes"></a>
 
@@ -447,12 +454,13 @@ ERC-165 interface detection; URC-4 requires reporting `IALFHook` support.
 
 <i>
 
-Returns true for `type(IALFHook).interfaceId` and for the ERC-165 interface ID itself.
+Returns true for `type(IALFHook).interfaceId`, and defers to `BaseAggregatorHook` for the rest
+(IV4ProtocolFeeRuleset and the ERC-165 interface ID itself).
 
 </i>
 
 ```solidity
-function supportsInterface(bytes4 interfaceId) external pure returns (bool);
+function supportsInterface(bytes4 interfaceId) public view override(BaseAggregatorHook, IERC165) returns (bool);
 ```
 
 **Parameters**

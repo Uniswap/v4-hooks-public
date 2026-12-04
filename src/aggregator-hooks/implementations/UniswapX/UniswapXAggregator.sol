@@ -45,8 +45,8 @@ import {OrderQuoter} from "@uniswapx/lens/OrderQuoter.sol";
 ///         URC-4 error semantics (caller-fixable input errors revert descriptively; order-state failures
 ///         return 0), `isLive`/`maxGas` report coarse liveness and the quote gas budget, and `swapToPrice`
 ///         returns (0, 0) since an all-or-nothing order fill has no price axis to simulate along.
-/// @dev    This hook opts out of protocol-fee classification: `protocolFeeFlags` returns 0, so pools using it
-///         are not subject to a protocol fee.
+/// @dev    Pools using this hook are not subject to a protocol fee: `getProtocolFee` returns 0 rather than forwarding
+///         to the policy's aggregator hook ruleset.
 contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback, IALFHook {
     using SafeERC20 for IERC20;
 
@@ -104,7 +104,11 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback, IALFHoo
         orderQuoter = new OrderQuoter();
     }
 
-    function protocolFeeFlags() external pure override returns (uint256) {
+    /// @inheritdoc BaseAggregatorHook
+    /// @dev UniswapX pools have no protocol fee (the hook fills an order at its signed price), so the hook does not
+    ///      forward to the aggregator hook ruleset. Governance can still set a ruleset for the hook address on the
+    ///      policy.
+    function getProtocolFee(PoolKey calldata) external pure override returns (uint24) {
         return 0;
     }
 
@@ -264,9 +268,10 @@ contract UniswapXAggregator is BaseHookDataAggregator, IReactorCallback, IALFHoo
     }
 
     /// @notice ERC-165 interface detection; URC-4 requires reporting `IALFHook` support.
-    /// @dev Returns true for `type(IALFHook).interfaceId` and for the ERC-165 interface ID itself.
-    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
-        return interfaceId == type(IALFHook).interfaceId || interfaceId == type(IERC165).interfaceId;
+    /// @dev Returns true for `type(IALFHook).interfaceId`, and defers to `BaseAggregatorHook` for the rest
+    ///      (IV4ProtocolFeeRuleset and the ERC-165 interface ID itself).
+    function supportsInterface(bytes4 interfaceId) public view override(BaseAggregatorHook, IERC165) returns (bool) {
+        return interfaceId == type(IALFHook).interfaceId || super.supportsInterface(interfaceId);
     }
 
     /// @inheritdoc IReactorCallback

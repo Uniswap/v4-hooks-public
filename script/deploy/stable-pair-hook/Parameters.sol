@@ -31,6 +31,7 @@ contract Parameters {
     address public constant CREATE2_DEPLOYER = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
 
     uint256 public constant ETHEREUM_CHAIN_ID = 1;
+    uint256 public constant POLYGON_CHAIN_ID = 137;
     uint256 public constant XLAYER_CHAIN_ID = 196;
     uint256 public constant ROBINHOOD_CHAIN_ID = 4663;
     uint256 public constant ARBITRUM_CHAIN_ID = 42161;
@@ -60,6 +61,14 @@ contract Parameters {
             owner: 0x1a9C8182C09F50C8318d769245beA52c32BE35BC,
             poolInitializer: 0xFc43582532E90Fa8726FE9cdb5FAd48f4e487d27,
             configManager: 0x1a9C8182C09F50C8318d769245beA52c32BE35BC
+        });
+        parameters[POLYGON_CHAIN_ID] = DeployParameters({
+            poolManager: IPoolManager(0x67366782805870060151383F4BbFF9daB53e5cD6),
+            stablePairHookImplementation: 0xF5ce357Df95E961De8182Dad138808E7485ac000,
+            stablePairHookProxySalt: bytes32(0),
+            owner: address(0),
+            poolInitializer: address(0),
+            configManager: address(0)
         });
         parameters[XLAYER_CHAIN_ID] = DeployParameters({
             poolManager: IPoolManager(0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32),
