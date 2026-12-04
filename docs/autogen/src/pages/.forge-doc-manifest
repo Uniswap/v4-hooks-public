@@ -45,6 +45,9 @@ src/aggregator-hooks/implementations/VelodromeV2/contract.VelodromeV2StableAggre
 src/aggregator-hooks/implementations/VelodromeV2/contract.VelodromeV2VolatileAggregator.mdx
 src/aggregator-hooks/implementations/VelodromeV2/interfaces/interface.IVelodromeV2Pool.mdx
 src/aggregator-hooks/implementations/VelodromeV2/interfaces/interface.IVelodromeV2PoolFactory.mdx
+src/aggregator-hooks/interfaces/error.MalformedHookData.mdx
+src/aggregator-hooks/interfaces/error.MissingHookData.mdx
+src/aggregator-hooks/interfaces/interface.IALFHook.mdx
 src/aggregator-hooks/interfaces/interface.IAggregatorHook.mdx
 src/aggregator-hooks/utils/library.AggregatorHookMiner.mdx
 src/base/abstract.BaseDynamicFeeHook.mdx

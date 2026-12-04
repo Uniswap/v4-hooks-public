@@ -5,7 +5,7 @@ description: "Interface for the AggregatorHook contract. An implemented aggregat
 
 # IAggregatorHook
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/aggregator-hooks/interfaces/IAggregatorHook.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/7d52d3c628350e217f8485311543e25cb974f5a1/src/aggregator-hooks/interfaces/IAggregatorHook.sol)
 
 **Title:** IAggregatorHook
 
@@ -96,7 +96,7 @@ event TokenJarUpdated(address indexed tokenJar);
 ### HookSwap
 
 ```solidity
-event HookSwap(PoolId indexed poolId, address indexed sender, int256 amount0, int256 amount1, uint24 swapFee);
+event HookSwap(PoolId indexed poolId, address indexed sender, int128 amount0, int128 amount1, uint24 swapFee);
 ```
 
 **Parameters**
@@ -105,8 +105,8 @@ event HookSwap(PoolId indexed poolId, address indexed sender, int256 amount0, in
 | ---- | ---- | ----------- |
 | poolId | `PoolId` |  |
 | sender | `address` |  |
-| amount0 | `int256` |  |
-| amount1 | `int256` |  |
+| amount0 | `int128` |  |
+| amount1 | `int128` |  |
 | swapFee | `uint24` |  |
 
 ## Errors
