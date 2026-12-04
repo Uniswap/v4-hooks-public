@@ -23,13 +23,13 @@ import {MockV4FeeAdapter} from "../mocks/MockV4FeeAdapter.sol";
 import {BaseHookDataAggregator} from "../../../src/aggregator-hooks/BaseHookDataAggregator.sol";
 
 import {ERC165Checker} from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
-import {V4FeePolicy} from "../protocol-fees/feeAdapters/V4FeePolicy.sol";
-import {V4AggregatorHookRuleset} from "../protocol-fees/feeAdapters/rulesets/V4AggregatorHookRuleset.sol";
-import {IV4ProtocolFeeRuleset} from "../protocol-fees/interfaces/IV4FeePolicy.sol";
+import {V4FeePolicy} from "@protocol-fees/feeAdapters/V4FeePolicy.sol";
+import {V4AggregatorHookRuleset} from "@protocol-fees/feeAdapters/rulesets/V4AggregatorHookRuleset.sol";
+import {IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
 import {
     IV4AggregatorHookRuleset,
     AGGREGATOR_HOOK_RULESET_KEY
-} from "../protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
+} from "@protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
 import {IALFHook} from "../../../src/aggregator-hooks/interfaces/IALFHook.sol";
 import {IHookStats} from "../../../src/aggregator-hooks/interfaces/IHookStats.sol";
 

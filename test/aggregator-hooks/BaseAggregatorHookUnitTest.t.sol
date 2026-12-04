@@ -24,7 +24,7 @@ import {IAggregatorHook} from "../../src/aggregator-hooks/interfaces/IAggregator
 import {IHookStats} from "../../src/aggregator-hooks/interfaces/IHookStats.sol";
 import {IALFHook} from "../../src/aggregator-hooks/interfaces/IALFHook.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
-import {IV4ProtocolFeeRuleset} from "../../src/aggregator-hooks/interfaces/IV4ProtocolFeeRuleset.sol";
+import {IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 
 contract BaseAggregatorHookUnitTest is Test {

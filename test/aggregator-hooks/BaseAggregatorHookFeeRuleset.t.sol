@@ -22,21 +22,17 @@ import {MockAggregatorHook} from "./mocks/MockAggregatorHook.sol";
 import {MockV4FeeAdapter} from "./mocks/MockV4FeeAdapter.sol";
 import {MockProtocolFeeRuleset} from "./mocks/MockProtocolFeeRuleset.sol";
 import {HookMiner} from "../../src/utils/HookMiner.sol";
-import {
-    AGGREGATOR_HOOK_RULESET_KEY,
-    IV4ProtocolFeeRuleset
-} from "../../src/aggregator-hooks/interfaces/IV4ProtocolFeeRuleset.sol";
-// Real protocol-fees contracts (copies of Uniswap/protocol-fees @ 0a41a6e, see ./protocol-fees/README.md).
-import {V4FeePolicy} from "./protocol-fees/feeAdapters/V4FeePolicy.sol";
-import {V4AggregatorHookRuleset} from "./protocol-fees/feeAdapters/rulesets/V4AggregatorHookRuleset.sol";
-import {IV4FeePolicy, IV4ProtocolFeeRuleset as PolicyRuleset} from "./protocol-fees/interfaces/IV4FeePolicy.sol";
+// The real protocol-fees policy and aggregator hook ruleset (lib/protocol-fees).
+import {V4FeePolicy} from "@protocol-fees/feeAdapters/V4FeePolicy.sol";
+import {V4AggregatorHookRuleset} from "@protocol-fees/feeAdapters/rulesets/V4AggregatorHookRuleset.sol";
+import {IV4FeePolicy, IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
 import {
     IV4AggregatorHookRuleset,
-    AGGREGATOR_HOOK_RULESET_KEY as POLICY_AGGREGATOR_HOOK_RULESET_KEY
-} from "./protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
+    AGGREGATOR_HOOK_RULESET_KEY
+} from "@protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
 
 /// @notice Tests that aggregator hooks declare IV4ProtocolFeeRuleset through ERC165 and forward `getProtocolFee` to
-/// the ruleset of the policy at AGGREGATOR_HOOK_RULESET_KEY, against the real V4FeePolicy and V4AggregatorHookRuleset.
+/// the ruleset of the policy at AGGREGATOR_HOOK_RULESET_KEY, against the real V4FeePolicy and V4AggregatorHookRuleset from lib/protocol-fees.
 contract BaseAggregatorHookFeeRulesetTest is Test {
     uint160 constant SQRT_PRICE_1_1 = 79228162514264337593543950336;
     uint160 constant MIN_PRICE = TickMath.MIN_SQRT_PRICE + 1;
@@ -116,17 +112,17 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
 
     // ============ ERC165 ============
 
-    function test_interfaceId_matchesProtocolFees() public pure {
-        // The policy checks for its own type(IV4ProtocolFeeRuleset).interfaceId. The local copy must give the same ID.
-        assertEq(type(IV4ProtocolFeeRuleset).interfaceId, type(PolicyRuleset).interfaceId);
+    function test_interfaceId_isGetProtocolFeeSelector() public pure {
+        // The ID the policy checks through ERC165, and that deployed hooks declare. A change upstream breaks both.
         assertEq(
             type(IV4ProtocolFeeRuleset).interfaceId,
             bytes4(keccak256("getProtocolFee((address,address,uint24,int24,address))"))
         );
     }
 
-    function test_aggregatorHookRulesetKey_matchesProtocolFees() public pure {
-        assertEq(AGGREGATOR_HOOK_RULESET_KEY, POLICY_AGGREGATOR_HOOK_RULESET_KEY);
+    function test_aggregatorHookRulesetKey_value() public pure {
+        // The key deployed hooks read the ruleset from. A change upstream would strand them on the old key.
+        assertEq(AGGREGATOR_HOOK_RULESET_KEY, address(uint160(uint256(keccak256("AGGREGATOR")))));
     }
 
     function test_supportsInterface() public view {
@@ -146,13 +142,13 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
 
     function test_erc165Checker_detectsRuleset() public view {
         // The same check that V4FeePolicy.computeFee makes, including the 30k gas cap of ERC165Checker.
-        assertTrue(ERC165Checker.supportsInterface(address(hook), type(PolicyRuleset).interfaceId));
+        assertTrue(ERC165Checker.supportsInterface(address(hook), type(IV4ProtocolFeeRuleset).interfaceId));
     }
 
     // ============ getProtocolFee ============
 
     function test_getProtocolFee_forwardsToRulesetAtKey() public {
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
 
         vm.startPrank(address(policy));
         // 1000 / 25 = 40 and 300 / 25 = 12 pips in each direction.
@@ -162,13 +158,13 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
     }
 
     function test_getProtocolFee_followsRulesetChange() public {
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
         vm.prank(address(policy));
         assertEq(hook.getProtocolFee(volatileKey), _pack(40, 40));
 
         V4AggregatorHookRuleset lower =
             new V4AggregatorHookRuleset(500, 100, new IV4AggregatorHookRuleset.CurrencyId[](0));
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, lower);
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, lower);
         vm.prank(address(policy));
         assertEq(hook.getProtocolFee(volatileKey), _pack(20, 20));
     }
@@ -196,7 +192,7 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
 
     function test_computeFee_readsFeeFromHook() public {
         policy.setDefaultFee(_pack(7, 7));
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
 
         assertEq(policy.computeFee(volatileKey), _pack(40, 40));
         assertEq(policy.computeFee(stableKey), _pack(12, 12));
@@ -209,17 +205,17 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
     }
 
     function test_computeFee_rulesetOfHookAddressTakesPrecedence() public {
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
         policy.setProtocolFeeRuleset(address(hook), new MockProtocolFeeRuleset(3, 5));
         assertEq(policy.computeFee(volatileKey), _pack(3, 5));
 
         // Removing the assignment returns to the fee from the hook.
-        policy.setProtocolFeeRuleset(address(hook), PolicyRuleset(address(0)));
+        policy.setProtocolFeeRuleset(address(hook), IV4ProtocolFeeRuleset(address(0)));
         assertEq(policy.computeFee(volatileKey), _pack(40, 40));
     }
 
     function test_computeFee_passesDirectionalFeeThrough() public {
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, new MockProtocolFeeRuleset(12, 40));
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, new MockProtocolFeeRuleset(12, 40));
         assertEq(policy.computeFee(stableKey), _pack(12, 40));
     }
 
@@ -227,7 +223,7 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
         // 30000 / 25 = 1200 pips, above MAX_PROTOCOL_FEE: the ruleset caps it.
         V4AggregatorHookRuleset high =
             new V4AggregatorHookRuleset(30000, 0, new IV4AggregatorHookRuleset.CurrencyId[](0));
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, high);
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, high);
 
         uint24 max = ProtocolFeeLibrary.MAX_PROTOCOL_FEE;
         assertEq(policy.computeFee(volatileKey), _pack(max, max));
@@ -237,7 +233,7 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
         // A target fee of 10 pips is below the multiplier, so the ruleset reverts, and the revert reaches the policy.
         V4AggregatorHookRuleset tooLow =
             new V4AggregatorHookRuleset(10, 0, new IV4AggregatorHookRuleset.CurrencyId[](0));
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, tooLow);
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, tooLow);
 
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -249,7 +245,7 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
 
     function test_computeFee_revertsWhenHookFeeIsAboveMax() public {
         uint24 max = ProtocolFeeLibrary.MAX_PROTOCOL_FEE;
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, new MockProtocolFeeRuleset(max + 1, 0));
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, new MockProtocolFeeRuleset(max + 1, 0));
 
         vm.expectRevert(IV4FeePolicy.InvalidFeeValue.selector);
         policy.computeFee(stableKey);
@@ -276,7 +272,7 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
     }
 
     function test_swap_aggregatorRuleset_stablePair() public {
-        policy.setProtocolFeeRuleset(POLICY_AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
+        policy.setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, aggregatorRuleset);
         _applyPolicyFee();
 
         uint256 amountIn = 100 ether;
@@ -322,7 +318,7 @@ contract BaseAggregatorHookFeeRulesetTest is Test {
         uint24 zeroForOneFee = 12;
         uint24 oneForZeroFee = 40;
         policy.setProtocolFeeRuleset(
-            POLICY_AGGREGATOR_HOOK_RULESET_KEY, new MockProtocolFeeRuleset(zeroForOneFee, oneForZeroFee)
+            AGGREGATOR_HOOK_RULESET_KEY, new MockProtocolFeeRuleset(zeroForOneFee, oneForZeroFee)
         );
         _applyPolicyFee();
 

@@ -48,7 +48,3 @@ tempo_mainnet = "https://rpc.tempo.xyz"
 
 [lint]
 lint_on_build=false
-
-[fmt]
-# Upstream copies from Uniswap/protocol-fees; keep them byte-identical (see the README there).
-ignore = ["test/aggregator-hooks/protocol-fees/**"]

@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
-import {IV4ProtocolFeeRuleset} from "../protocol-fees/interfaces/IV4FeePolicy.sol";
+import {IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
 
 /// @title MockProtocolFeeRuleset
 /// @notice A protocol fee ruleset that returns a fixed packed fee, so tests can set a different fee per direction or

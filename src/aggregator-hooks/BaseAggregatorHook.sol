@@ -21,11 +21,8 @@ import {IALFHook} from "./interfaces/IALFHook.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {ProtocolFees} from "./ProtocolFees.sol";
-import {
-    AGGREGATOR_HOOK_RULESET_KEY,
-    IV4ProtocolFeeRuleset,
-    IV4FeePolicyRulesets
-} from "./interfaces/IV4ProtocolFeeRuleset.sol";
+import {IV4FeePolicy, IV4ProtocolFeeRuleset} from "@protocol-fees/interfaces/IV4FeePolicy.sol";
+import {AGGREGATOR_HOOK_RULESET_KEY} from "@protocol-fees/interfaces/IV4AggregatorHookRuleset.sol";
 
 /// @title BaseAggregatorHook
 /// @notice Abstract contract for implementing aggregator hooks in Uniswap V4
@@ -257,7 +254,7 @@ abstract contract BaseAggregatorHook is
     ///      every fee update of the hook's pools reverts. V4AggregatorHookRuleset reads only the key and the hook's
     ///      `protocolFeeMultiplier`.
     function getProtocolFee(PoolKey calldata key) external view virtual returns (uint24) {
-        IV4ProtocolFeeRuleset ruleset = IV4FeePolicyRulesets(msg.sender).rulesets(AGGREGATOR_HOOK_RULESET_KEY);
+        IV4ProtocolFeeRuleset ruleset = IV4FeePolicy(msg.sender).rulesets(AGGREGATOR_HOOK_RULESET_KEY);
         if (address(ruleset) == address(0)) return 0;
         return ruleset.getProtocolFee(key);
     }

@@ -5,9 +5,9 @@ description: "Abstract contract for implementing aggregator hooks in Uniswap V4"
 
 # BaseAggregatorHook
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/577fb48e81fb266478466d88eecb0243a60305bb/src/aggregator-hooks/BaseAggregatorHook.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/337efe299ff3dce4347c4e7765c1b94a1721710c/src/aggregator-hooks/BaseAggregatorHook.sol)
 
-**Inherits:** [IAggregatorHook](/src/aggregator-hooks/interfaces/interface.IAggregatorHook), [IHookStats](/src/aggregator-hooks/interfaces/interface.IHookStats), [IALFHook](/src/aggregator-hooks/interfaces/interface.IALFHook), [IV4ProtocolFeeRuleset](/src/aggregator-hooks/interfaces/interface.IV4ProtocolFeeRuleset), IERC165, [ProtocolFees](/src/aggregator-hooks/abstract.ProtocolFees), [BaseHook](/src/base/abstract.BaseHook), DeltaResolver
+**Inherits:** [IAggregatorHook](/src/aggregator-hooks/interfaces/interface.IAggregatorHook), [IHookStats](/src/aggregator-hooks/interfaces/interface.IHookStats), [IALFHook](/src/aggregator-hooks/interfaces/interface.IALFHook), IV4ProtocolFeeRuleset, IERC165, [ProtocolFees](/src/aggregator-hooks/abstract.ProtocolFees), [BaseHook](/src/base/abstract.BaseHook), DeltaResolver
 
 **Title:** BaseAggregatorHook
 
@@ -613,7 +613,7 @@ function getProtocolFee(PoolKey calldata key) external view virtual returns (uin
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| &lt;none&gt; | `uint24` | The protocol fee, in pips. The lower 12 bits are the fee of a zeroForOne swap, and the upper 12 bits<br/>are the fee of a oneForZero swap. |
+| &lt;none&gt; | `uint24` | The protocol fee, in pips. The lower 12 bits are the fee of a zeroForOne swap, and<br/>the upper 12 bits are the fee of a oneForZero swap. |
 
 <a id="supportsinterface-bytes4"></a>
 
