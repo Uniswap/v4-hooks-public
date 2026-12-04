@@ -98,7 +98,7 @@ The fee of a pool comes from the first of these that applies:
 3. The hook's own `getProtocolFee`, which forwards to the ruleset at `AGGREGATOR_HOOK_RULESET_KEY`.
 4. The policy's `defaultFee`, for hooks that do not declare `IV4ProtocolFeeRuleset`.
 
-Hooks deployed before this version do not declare `IV4ProtocolFeeRuleset`. Under the ruleset-based policy they get the `defaultFee`, which they multiply by 25, unless the fee setter assigns a ruleset to each of their addresses (`batchSetProtocolFeeRulesets`): the aggregator ruleset, or a zero-fee ruleset for LitePSM and UniswapX.
+Hooks deployed before this version do not declare `IV4ProtocolFeeRuleset`, so the policy only gives them a fee through a ruleset assigned to their address (`batchSetProtocolFeeRulesets`). Proposals 104 and 105 assign the aggregator ruleset to the deployed hooks whose `protocolFeeFlags()` returns the aggregator flag (`1 << 11`), except outdated versions that are no longer routed to (the `optedIn` and `excludedAggregatorHooks` lists in `script/proposal-10{4,5}/params/v4-fee-policy.json`). The other deployed hooks, including the excluded ones, LitePSM and UniswapX, get the `defaultFee`, which the hook multiplies by its `protocolFeeMultiplier`. The `defaultFee` is 0 on the deployed policies, so they take no fee.
 
 ### How the hook gives its fee to the policy
 
