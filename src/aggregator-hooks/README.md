@@ -42,7 +42,65 @@ First-byte ID table:
 
 ## Protocol Fees
 
-Each swap takes the pool's protocol fee from `PoolManager` slot0, multiplies it by `protocolFeeMultiplier` (25), and sends the result to the token jar.
+Each swap reads the pool's protocol fee for its direction from `PoolManager` slot0, multiplies it by `protocolFeeMultiplier` (25), takes that share of the swap's unspecified amount, and sends it to the token jar. The token jar is the `TOKEN_JAR` of the PoolManager's protocol fee controller (`V4FeeAdapter`). The hook caches it on first use, and `pollTokenJar()` refreshes it if the jar changes. With no token jar, the hook takes no fee.
+
+### Enabling protocol fees
+
+A hook takes its fee from a `V4AggregatorHookRuleset` (Uniswap/protocol-fees). The hook does not store the ruleset's address, and its constructor takes none. Its `getProtocolFee` looks the ruleset up on the policy that calls it, at a fixed key:
+
+```solidity
+IV4FeePolicy(msg.sender).rulesets(AGGREGATOR_HOOK_RULESET_KEY)
+```
+
+`AGGREGATOR_HOOK_RULESET_KEY` is `address(uint160(uint256(keccak256("AGGREGATOR"))))` = `0x95d854fd4c9b14361362fabdc642e1b1cd3a2303`, defined in `lib/protocol-fees/src/interfaces/IV4AggregatorHookRuleset.sol`.
+
+So the ruleset's address is passed to the `V4FeePolicy`, not to the hook. The policy's fee setter (governance) registers it once per chain:
+
+```solidity
+V4FeePolicy(policy).setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, aggregatorHookRuleset);
+```
+
+Every hook that declares `IV4ProtocolFeeRuleset` then uses that ruleset, including hooks deployed later, with no per-hook setup. To enable fees on a chain:
+
+1. **The chain's `V4FeeAdapter` uses a `V4FeePolicy` that has the ruleset at the key.** The adapter's owner sets the policy with `V4FeeAdapter.setPolicy(policy)`. The deployed rulesets are listed below.
+2. **Push the fee to each pool.** Anyone can call `V4FeeAdapter.triggerFeeUpdate(key)` or `batchTriggerFeeUpdate(keys)`. This writes the fee into the pool's slot0, which is where the hook reads it during a swap. A pool keeps its old fee until it is triggered again, so trigger the pools again after any change to the policy or the ruleset.
+
+The ruleset's `VOLATILE_PAIR_FEE` and `STABLE_PAIR_FEE` are the fees the hook charges in each direction, in pips, after the multiplier. A pair is stable when both currencies have the same nonzero ID in the ruleset (`isStablePair`); the ruleset's owner sets the IDs with `setCurrencyId`. The ruleset returns `fee / 25` per direction, rounded down and capped at `MAX_PROTOCOL_FEE` (1000), so a hook charges at most 25,000 pips (2.5%). A nonzero fee below 25 reverts `MultiplierAboveFee`. For example, `VOLATILE_PAIR_FEE = 1000` stores a fee of 40 per direction in slot0, and the hook multiplies it back to 1000 pips (0.1%) of the unspecified amount.
+
+#### Deployed rulesets
+
+The prerequisite scripts of protocol-fees Proposals 104 and 105 ([Uniswap/protocol-fees#178](https://github.com/Uniswap/protocol-fees/pull/178)) deployed a `V4FeePolicy` and a `V4AggregatorHookRuleset` on each chain and registered the ruleset at `AGGREGATOR_HOOK_RULESET_KEY`. Each ruleset is owned by the chain's governance executor. **They are not live yet:** a chain switches to its new policy when its proposal calls `setPolicy` on the chain's `V4FeeAdapter`. Until then the adapter uses the earlier flag-based policy, which gives hooks built from this version the `defaultFee`.
+
+| Chain                  | `V4FeePolicy`                                                                                                                      | `V4AggregatorHookRuleset`                                                                                                          | Volatile / stable fee (pips) |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| Ethereum (1)           | [`0xbCe71080bAf207918941f8fE1a50CB43A1F00AcB`](https://etherscan.io/address/0xbCe71080bAf207918941f8fE1a50CB43A1F00AcB)            | [`0xeaa9e5a405F65C49A19bE5C2B02A3Eb2a0E63A13`](https://etherscan.io/address/0xeaa9e5a405F65C49A19bE5C2B02A3Eb2a0E63A13)            | 1000 / 300                   |
+| Base (8453)            | [`0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`](https://basescan.org/address/0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91)            | [`0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`](https://basescan.org/address/0xbcab543AECEF93f88171b9C8B36f8E963fb702a0)            | 300 / 100                    |
+| Arbitrum (42161)       | [`0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`](https://arbiscan.io/address/0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91)             | [`0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`](https://arbiscan.io/address/0xbcab543AECEF93f88171b9C8B36f8E963fb702a0)             | 1000 / 300                   |
+| OP Mainnet (10)        | [`0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`](https://optimistic.etherscan.io/address/0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91) | [`0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`](https://optimistic.etherscan.io/address/0xbcab543AECEF93f88171b9C8B36f8E963fb702a0) | 1000 / 300                   |
+| BNB Chain (56)         | [`0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`](https://bscscan.com/address/0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91)             | [`0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`](https://bscscan.com/address/0xbcab543AECEF93f88171b9C8B36f8E963fb702a0)             | 1000 / 300                   |
+| Polygon (137)          | [`0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`](https://polygonscan.com/address/0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91)         | [`0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`](https://polygonscan.com/address/0xbcab543AECEF93f88171b9C8B36f8E963fb702a0)         | 1000 / 300                   |
+| Celo (42220)           | [`0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`](https://celoscan.io/address/0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91)             | [`0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`](https://celoscan.io/address/0xbcab543AECEF93f88171b9C8B36f8E963fb702a0)             | 1000 / 300                   |
+| World Chain (480)      | [`0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`](https://worldscan.org/address/0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91)           | [`0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`](https://worldscan.org/address/0xbcab543AECEF93f88171b9C8B36f8E963fb702a0)           | 1000 / 300                   |
+| Robinhood Chain (4663) | `0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`                                                                                       | `0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`                                                                                       | 1000 / 300                   |
+| Arc (5042)             | `0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`                                                                                       | `0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`                                                                                       | 1000 / 300                   |
+| Soneium (1868)         | `0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`                                                                                       | `0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`                                                                                       | 1000 / 300                   |
+| X Layer (196)          | `0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`                                                                                       | `0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`                                                                                       | 1000 / 300                   |
+| Zora (7777777)         | `0xEDC9e34066CbeA0CE9876f7E96E341aB6565Be91`                                                                                       | `0xbcab543AECEF93f88171b9C8B36f8E963fb702a0`                                                                                       | 1000 / 300                   |
+
+The addresses come from `.records/Proposal104.json` and `.records/Proposal105.json`, and the fees from `script/proposal-10{4,5}/params/v4-fee-policy.json`, in that PR. To check a chain, call `rulesets(AGGREGATOR_HOOK_RULESET_KEY)` on its policy and `VOLATILE_PAIR_FEE()` / `STABLE_PAIR_FEE()` on the ruleset.
+
+To turn the fees off, register a ruleset with zero fees at the key, or remove the ruleset (`setProtocolFeeRuleset(AGGREGATOR_HOOK_RULESET_KEY, address(0))`, after which the hooks return zero), then trigger the pools again.
+
+The fee of a pool comes from the first of these that applies:
+
+1. A pool override in the `V4FeeAdapter` (`setPoolOverride`, set by the adapter's fee setter).
+2. A ruleset that the policy has for the hook address (`setProtocolFeeRuleset(hook, ruleset)`).
+3. The hook's own `getProtocolFee`, which forwards to the ruleset at `AGGREGATOR_HOOK_RULESET_KEY`.
+4. The policy's `defaultFee`, for hooks that do not declare `IV4ProtocolFeeRuleset`.
+
+Hooks deployed before this version do not declare `IV4ProtocolFeeRuleset`, so the policy only gives them a fee through a ruleset assigned to their address (`batchSetProtocolFeeRulesets`). Proposals 104 and 105 assign the aggregator ruleset to the deployed hooks whose `protocolFeeFlags()` returns the aggregator flag (`1 << 11`), except outdated versions that are no longer routed to (the `optedIn` and `excludedAggregatorHooks` lists in `script/proposal-10{4,5}/params/v4-fee-policy.json`). The other deployed hooks, including the excluded ones, LitePSM and UniswapX, get the `defaultFee`, which the hook multiplies by its `protocolFeeMultiplier`. The `defaultFee` is 0 on the deployed policies, so they take no fee.
+
+### How the hook gives its fee to the policy
 
 `BaseAggregatorHook` gives the protocol fee of its pools to `V4FeePolicy` (Uniswap/protocol-fees):
 
@@ -52,7 +110,7 @@ Each swap takes the pool's protocol fee from `PoolManager` slot0, multiplies it 
 - A ruleset that governance sets for the hook address takes precedence over the hook's own fee.
 - The ruleset at `AGGREGATOR_HOOK_RULESET_KEY` must compute the fee itself. If it is an aggregator hook, or any ruleset that forwards back to `msg.sender.rulesets(AGGREGATOR_HOOK_RULESET_KEY)`, the call recurses until it runs out of gas, and every fee update of the hook's pools reverts.
 
-`LitePSMAggregator` and `UniswapXAggregator` override `getProtocolFee` to return zero: LitePSM and UniswapX pools have no protocol fee.
+`LitePSMAggregator` and `UniswapXAggregator` override `getProtocolFee` to return zero: LitePSM and UniswapX pools have no protocol fee. A pool override or a ruleset for the hook address can still give them one.
 
 `IV4ProtocolFeeRuleset`, `IV4FeePolicy` and `AGGREGATOR_HOOK_RULESET_KEY` come from `lib/protocol-fees` (Uniswap/protocol-fees `main`). Tests pin the interface ID and the key, since deployed hooks keep the values they were built with.
 
