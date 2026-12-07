@@ -31,6 +31,23 @@ The fuzz tests use precompiled bytecode stored in `test/aggregator-hooks/StableS
 - `StableSwapNGMath.bin` - Math library (from `0xc9CBC565A9F4120a2740ec6f64CC24AeB2bB3E5E` on Mainnet Ethereum)
 - `StableSwapNGViews.bin` - Views contract (from `0xFF53042865dF617de4bB871bD0988E7B93439cCF` on Mainnet Ethereum)
 
+### Fluid DEX v2
+
+Unit and fuzz tests use a behavioural mock (`FluidDexV2/mocks/MockFluidDexV2.sol`) rather than etched bytecode: the
+deployed system is a proxy, eight delegatecalled D3/D4 modules and Fluid Liquidity, all sharing storage. The mock
+models what the hook relies on (pending supply and borrow amounts per caller, with D4's smart-debt legs, the
+`PendingTransfersNotCleared` end-of-operation check, a nested-operation revert, the `settle` sentinels, `dexCallback` pulls and native `msg.value`
+settles) and exposes fault switches for each defensive branch and for a token whose settle fails (e.g. paused at
+Liquidity). `FluidDexV2/mocks/HostileERC20.sol` is token code that works against the hook: it rejects the hook as a
+recipient, or reverts with a forged `QuoteResult`, to check that quotes still match swaps and never accept a forged
+result. The real bytecode is exercised by the fork suite against the live beta pools: D3 USDC/USDT, D4
+USDC/USDT, D3 USDC/ETH and D3 WBTC/USDC (proxy `0xaBE4D5AA1Bb188f4B5d3a1aE3B8ec5e300A78261`, Etherscan-verified,
+solc 0.8.36). At the pinned block the dex holds no float, so those swaps settle through Liquidity (D3 supply, D4
+payback; the suite zeroes the float anyway, in case the block changes). The fork suite also funds the dex's balance
+so settles are served from the float (input pulled to the dex, output paid from it), and sets
+Liquidity's real pause bit for the dex (USDC deposit on D3, USDC repayment on D4, ETH deposit, USDT withdrawal) to check that quote and swap fail together with Liquidity's `UserPaused` error. The beta pools are shallow,
+so fork swaps are small; see the suite's NatSpec.
+
 ### Tempo (Integration Tests)
 
 Tempo is a separate EVM-compatible chain with an enshrined stablecoin DEX implemented as a precompiled contract (`0xDEc0...`). Standard `forge test` and `forge script` cannot be used for integration testing because Foundry's local EVM does not support Tempo's custom precompiles — calls to precompiled addresses fail with `OpcodeNotFound`. Fork testing is also not possible since Tempo is its own chain, not an Ethereum L1/L2.
@@ -65,7 +82,7 @@ Fork URLs and blocks are **chain-scoped** by chain id (same `.env` can fork Ethe
 
 Fork suites read env vars only by chain id—there is no fallback to unsuffixed `FORK_RPC_URL` / `FORK_BLOCK_NUMBER`:
 
-- **Ethereum mainnet (chain id 1):** **Fluid**, **StableSwap**, **StableSwap-NG**, **Uniswap V3** (`UniswapV3AggregatorForkTest`), **Uniswap V2** (`UniswapV2AggregatorForkTest`), and **LitePSM** (`LitePSMAggregatorForkTest`) use `FORK_RPC_URL_1` and optional `FORK_BLOCK_NUMBER_1` (0 = latest). The suite **skips** when `FORK_RPC_URL_1` is unset.
+- **Ethereum mainnet (chain id 1):** **Fluid** (including `FluidDexV2AggregatorForkTest`, which also needs `POOL_MANAGER_1`, `FLUID_DEX_V2` and `FLUID_LIQUIDITY`, and always forks at its own block, 26,399,600, ignoring `FORK_BLOCK_NUMBER_1`), **StableSwap**, **StableSwap-NG**, **Uniswap V3** (`UniswapV3AggregatorForkTest`), **Uniswap V2** (`UniswapV2AggregatorForkTest`), and **LitePSM** (`LitePSMAggregatorForkTest`) use `FORK_RPC_URL_1` and optional `FORK_BLOCK_NUMBER_1` (0 = latest). The suite **skips** when `FORK_RPC_URL_1` is unset.
 - **Base (8453):** **Slipstream** (`SlipstreamAggregatorForkTest`), **PancakeSwap V3** (`PancakeSwapV3AggregatorForkTest`) and **Velodrome V2** (`VelodromeV2VolatileAggregatorForkTest`, `VelodromeV2StableAggregatorForkTest`) use `FORK_RPC_URL_8453` and optional `FORK_BLOCK_NUMBER_8453`. They also require `POOL_MANAGER_8453` when running. Fork suites **skip** when `FORK_RPC_URL_8453` is unset or when protocol-specific addresses are missing (`vm.envOr(..., address(0))` guards).
 
 See `.env.example` for keys. Example deployments (verify on-chain before production use):
@@ -98,6 +115,8 @@ STABLE_SWAP_POOL=
 STABLE_SWAP_NG_POOL=
 # Fluid
 FLUID_LIQUIDITY=
+# Fluid DEX v2 (proxy, mainnet 0xaBE4D5AA1Bb188f4B5d3a1aE3B8ec5e300A78261)
+FLUID_DEX_V2=
 # Fluid DEX T1
 FLUID_DEX_T1_POOL_ERC=
 FLUID_DEX_T1_POOL_NATIVE=

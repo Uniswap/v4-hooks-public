@@ -1,0 +1,109 @@
+---
+title: "IFluidDexV2SwapModule"
+description: "Swap module of the D3 and D4 dex types, reached through `IFluidDexV2.operate(dexType, 1, data)`"
+---
+
+# IFluidDexV2SwapModule
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/fb335aaf86d005a5f4076d063717dfd28daa9cb0/src/aggregator-hooks/implementations/FluidDexV2/interfaces/IFluidDexV2.sol)
+
+**Title:** IFluidDexV2SwapModule
+
+Swap module of the D3 and D4 dex types, reached through `IFluidDexV2.operate(dexType, 1, data)`
+
+## Functions
+
+<a id="swapin-swapinparams"></a>
+
+### swapIn
+
+```solidity
+function swapIn(SwapInParams calldata params)
+        external
+        returns (uint256 amountOut, uint256 protocolFeeAccrued, uint256 lpFeeAccrued);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| params | `SwapInParams` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountOut | `uint256` | Net output after both fees |
+| protocolFeeAccrued | `uint256` |  |
+| lpFeeAccrued | `uint256` |  |
+
+<a id="swapout-swapoutparams"></a>
+
+### swapOut
+
+```solidity
+function swapOut(SwapOutParams calldata params)
+        external
+        returns (uint256 amountIn, uint256 protocolFeeAccrued, uint256 lpFeeAccrued);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| params | `SwapOutParams` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountIn | `uint256` | Gross input including fees |
+| protocolFeeAccrued | `uint256` |  |
+| lpFeeAccrued | `uint256` |  |
+
+## Structs
+
+### SwapInParams
+
+```solidity
+struct SwapInParams {
+        IFluidDexV2.DexKey dexKey;
+        bool swap0To1;
+        uint256 amountIn;
+        uint256 amountOutMin;
+        bytes controllerData;
+    }
+```
+
+**Properties**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexKey | `IFluidDexV2.DexKey` |  |
+| swap0To1 | `bool` |  |
+| amountIn | `uint256` |  |
+| amountOutMin | `uint256` |  |
+| controllerData | `bytes` |  |
+
+### SwapOutParams
+
+```solidity
+struct SwapOutParams {
+        IFluidDexV2.DexKey dexKey;
+        bool swap0To1;
+        uint256 amountOut;
+        uint256 amountInMax;
+        bytes controllerData;
+    }
+```
+
+**Properties**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexKey | `IFluidDexV2.DexKey` |  |
+| swap0To1 | `bool` |  |
+| amountOut | `uint256` |  |
+| amountInMax | `uint256` |  |
+| controllerData | `bytes` |  |
+

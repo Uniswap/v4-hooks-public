@@ -10,6 +10,7 @@ import {StableSwapNGAggregator} from "../src/aggregator-hooks/implementations/St
 import {StableSwapAggregator} from "../src/aggregator-hooks/implementations/StableSwap/StableSwapAggregator.sol";
 import {FluidDexT1Aggregator} from "../src/aggregator-hooks/implementations/FluidDexT1/FluidDexT1Aggregator.sol";
 import {FluidDexLiteAggregator} from "../src/aggregator-hooks/implementations/FluidDexLite/FluidDexLiteAggregator.sol";
+import {FluidDexV2Aggregator} from "../src/aggregator-hooks/implementations/FluidDexV2/FluidDexV2Aggregator.sol";
 import {
     TempoExchangeAggregator
 } from "../src/aggregator-hooks/implementations/TempoExchange/TempoExchangeAggregator.sol";
@@ -35,7 +36,9 @@ contract MineAggregatorHookScript is Script {
     uint8 constant ID_STABLESWAP = 0xC1;
     uint8 constant ID_STABLESWAPNG = 0xC2;
     uint8 constant ID_FLUIDDEXT1 = 0xF1;
+    uint8 constant ID_FLUIDDEXV2_D3 = 0xF2;
     uint8 constant ID_FLUIDDEXLITE = 0xF3;
+    uint8 constant ID_FLUIDDEXV2_D4 = 0xF4;
     uint8 constant ID_TEMPO = 0x71;
     uint8 constant ID_UNISWAP_V3 = 0x03;
     uint8 constant ID_SLIPSTREAM = 0xA1;
@@ -64,8 +67,9 @@ contract MineAggregatorHookScript is Script {
         // 0xC1 = StableSwap
         // 0xC2 = StableSwap-NG
         // 0xF1 = FluidDexT1
-        // 0xF2 = FluidDexV2 (not yet implemented)
+        // 0xF2 = FluidDexV2 D3 (smart collateral; FluidDexV2Aggregator with dexType 3)
         // 0xF3 = FluidDexLite
+        // 0xF4 = FluidDexV2 D4 (smart debt; FluidDexV2Aggregator with dexType 4)
         // 0x71 = Tempo (TempoExchange)
         // 0x03 = Uniswap V3
         // 0xA1 = Slipstream
@@ -84,8 +88,11 @@ contract MineAggregatorHookScript is Script {
             creationCode = type(StableSwapNGAggregator).creationCode;
         } else if (firstByte == ID_FLUIDDEXT1) {
             creationCode = type(FluidDexT1Aggregator).creationCode;
-        } else if (firstByte == 0xF2) {
-            revert("FluidDexV2 not yet implemented");
+        } else if (firstByte == ID_FLUIDDEXV2_D3 || firstByte == ID_FLUIDDEXV2_D4) {
+            creationCode = type(FluidDexV2Aggregator).creationCode;
+            // CONSTRUCTOR_ARGS = abi.encode(manager, fluidDexV2, fluidLiquidity, dexType, hookVersion)
+            (,,, uint256 dexType,) = abi.decode(constructorArgs, (address, address, address, uint256, string));
+            require(dexType == (firstByte == ID_FLUIDDEXV2_D3 ? 3 : 4), "dexType does not match PROTOCOL_ID");
         } else if (firstByte == ID_FLUIDDEXLITE) {
             creationCode = type(FluidDexLiteAggregator).creationCode;
         } else if (firstByte == ID_TEMPO) {

@@ -1,0 +1,1308 @@
+---
+title: "FluidDexV2Aggregator"
+description: "Singleton hook aggregating liquidity from Fluid DEX v2 concentrated-liquidity pools of one dex type (D3 smart collateral or D4 smart debt). One instance is deployed per dex type, since a D3 and a D4 pool can share the same DexKey."
+---
+
+# FluidDexV2Aggregator
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/c53118af08b68fec78b6076ebeccae8048cc6b61/src/aggregator-hooks/implementations/FluidDexV2/FluidDexV2Aggregator.sol)
+
+**Inherits:** [BaseAggregatorHook](/src/aggregator-hooks/abstract.BaseAggregatorHook), [IFluidDexV2Callbacks](/src/aggregator-hooks/implementations/FluidDexV2/interfaces/interface.IFluidDexV2Callbacks), [IFluidDexV2Errors](/src/aggregator-hooks/implementations/FluidDexV2/interfaces/interface.IFluidDexV2Errors), IUnlockCallback
+
+**Title:** FluidDexV2Aggregator
+
+Singleton hook aggregating liquidity from Fluid DEX v2 concentrated-liquidity pools of one dex type
+(D3 smart collateral or D4 smart debt). One instance is deployed per dex type, since a D3 and a D4 pool can
+share the same DexKey.
+
+<i>
+
+PoolKey encoding (1:1 with a controller-less DexKey of `dexType`):
+- currencies: the pool's tokens, Fluid's native sentinel (0xEeee…EEeE) mapped to `address(0)`
+- fee: the DexKey's static LP fee, or `LPFeeLibrary.DYNAMIC_FEE_FLAG` for a Fluid dynamic-fee pool
+(`DexKey.fee == type(uint24).max`). The fee in the key only identifies the pool: the hook takes the whole
+swap and Fluid charges its own (possibly mutable) fee, read live on every quote and swap.
+- tickSpacing: the DexKey's tick spacing
+Pools with a controller are not supported (the controller does not fit in a PoolKey). Fluid currently creates
+pools only with a static fee of at most 65535 (or the dynamic-fee marker) and a tick spacing of at most 500.
+The hook does not check these bounds (a Fluid upgrade could widen them): a key outside them can never match a
+Fluid pool and fails registration with the same `DexPoolNotInitialized` as a key whose Fluid pool does not
+exist yet.
+A Fluid pool is identified by `(dexType, dexId)`: a D3 and a D4 pool sharing a DexKey have the same `dexId`
+(`getDexPool`) on the two hook instances.
+
+</i>
+
+Shared liquidity: pools are not independent venues. Every pool of both dex types settles from the dex's single
+balance per token (its float, shared by both hook instances) and, beyond it, from one Fluid Liquidity position
+per token held by the dex, not by the pool: all D3 pools share one Liquidity withdrawal limit per token, all D4
+pools one borrow limit per token. Two pools paying out the same token can each quote successfully while only
+the first swap fills (Fluid has no partial fills, so the second reverts as a whole). Routers should treat
+same-token pools of this hook as one liquidity source and size them through `quote` sequentially.
+
+Swaps and quotes run Fluid's own swap module inside `startOperation`:
+- swap: `operate(swapIn | swapOut)`, then settle the input (ERC20 through `dexCallback`, which `take`s it from
+the PoolManager straight to the dex or Liquidity; native ETH as `msg.value`) and the output (to the
+PoolManager, or to this hook for native ETH)
+- quote: the swap itself, then a revert. Inside an unlock (the PoolManager's own if it is already unlocked,
+else one the quote opens) the hook calls itself (`quoteSwap`) to run exactly the swap's code: the input is
+borrowed from the PoolManager with `take`, the output is synced and settled into the PoolManager (or paid
+to this hook for native ETH) and must arrive in full, and Fluid's operation completes. The calling frame
+then reverts with `QuoteResult(amount)`, unwinding everything. Every Fluid and Liquidity check (swap
+module limits, Liquidity pauses and limits on either token, D4 borrow-cap syncs, Fluid's end-of-operation
+checks, native ETH) applies to the quote as to the swap. A `QuoteResult` raised from inside the swap (by
+token code) is never taken as the result.
+The `take` depends on the PoolManager's balance of the input token at the time of the call; when it is
+short, the swap and the quote revert with `InputUnfunded`. A quote made on its own matches a single swap
+whose swapper pays after it, with one exception: an exact-output swap on a pool with a Uniswap protocol fee
+also takes the fee from the PoolManager in the input currency inside `beforeSwap`, which the quote only adds
+arithmetically, so that swap additionally needs the fee in the PoolManager before the swapper pays. Inside a
+longer route the balance can differ: a router that pays the input first, or an earlier hop that delivers
+it, can make the swap succeed where a lone quote fails for lack of PoolManager balance; another hop taking
+the same token earlier in the unlock can make it fail where the quote succeeded. A quote made inside the
+unlock sees the live balance. Neither cure exists for an exact-output route: the V4Router runs its hops from
+the last one backwards, so every hop of this hook after the first one takes its input before any hop has
+produced it, and the PoolManager must already hold it; quote and execute such intents as exact-input routes.
+
+Gas: a quote executes the swap, so it costs about as much (more, since the revert leaves all storage cold),
+growing with the number of initialized ticks crossed (roughly 18k to 56k gas each; about 565k near the top of
+the fillable range of the live D3 USDC/USDT pool, above a 500k sampling budget). An out-of-gas quote reverts
+with empty data, and so does in practice an amount beyond the fillable range, since Fluid walks to the last
+initialized tick before rejecting it (about 11.7M gas). Size the gas budget per pool and retry an empty revert
+with a larger one before reading it as unfillable.
+
+Fluid swap limits (no partial fills): a swap reverts, and its quote with the same Fluid error, when it needs
+liquidity beyond the last initialized tick (211004); when the input or output is below 1e4 or above 2^128 in
+token units (212004) or below 1e4 or above 2^86 in Fluid's 9-decimal raw-adjusted units (212005, so about
+1e4 * 10^(decimals - 9) token units, scaled by the Liquidity exchange price, for tokens with more than 9
+decimals, e.g. ~1.1e13 wei of ETH); and when the relative move of the sqrt price is above 20% (about +44% /
+-36% in price) or below 5e-10 (212006; the floor acts as a minimum trade size on deep pools).
+
+Fluid's storage layout is read through hard-coded slots and bit offsets mirrored from its
+`DexV2D3D4CommonSlotsLink` and `DexV2BaseSlotsLink` (implementation
+0x81f4036b479d3a99c35577f2a090ae13a8115e19): pool existence at registration and the admin module checked by the
+constructor. Nothing verifies them at runtime and the dex proxy is upgradeable: re-check these constants after
+every Fluid upgrade. Swaps and quotes go through Fluid's ABI and are unaffected by a layout change; registration
+is not.
+
+`pseudoTotalValueLocked` is not supported (`PseudoTotalValueLockedNotSupported`): Fluid DEX v2 pools share the
+dex's balances and Liquidity positions, and the only per-pool figure Fluid keeps (`_tokenReserves`) includes
+every fee ever charged and does not bound a swap's output. Size swaps with `quote`.
+
+Fee-on-transfer and rebasing tokens are unsupported, as in Fluid itself: an exact-in input that arrives short
+fails Fluid's balance check, and an output that arrives short fails the PoolManager settle check.
+
+## Constants
+
+### fluidDexV2
+
+The Fluid DEX v2 proxy
+
+```solidity
+IFluidDexV2 public immutable fluidDexV2;
+```
+
+### fluidLiquidity
+
+Fluid Liquidity (a settle may pull the input to it through `dexCallback`)
+
+```solidity
+address public immutable fluidLiquidity;
+```
+
+### dexType
+
+The Fluid dex type served by this hook: 3 (D3, smart collateral) or 4 (D4, smart debt)
+
+```solidity
+uint256 public immutable dexType;
+```
+
+### FLUID_NATIVE_CURRENCY
+
+```solidity
+address internal constant FLUID_NATIVE_CURRENCY = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
+```
+
+### FLUID_DYNAMIC_FEE_FLAG
+
+```solidity
+uint24 internal constant FLUID_DYNAMIC_FEE_FLAG = type(uint24).max;
+```
+
+### SWAP_MODULE_ID
+
+```solidity
+uint256 internal constant SWAP_MODULE_ID = 1;
+```
+
+### SETTLE_ALL
+
+<i>
+
+`settle` sentinel resolving to the caller's entire pending amount
+
+</i>
+
+```solidity
+int256 internal constant SETTLE_ALL = type(int128).max;
+```
+
+### QUOTE_RESULT_LENGTH
+
+<i>
+
+Revert data length of `QuoteResult(uint256)`: selector, word
+
+</i>
+
+```solidity
+uint256 internal constant QUOTE_RESULT_LENGTH = 36;
+```
+
+### FLUID_BASE_SLOT
+
+```solidity
+bytes32 internal constant FLUID_BASE_SLOT = 0x7336ba09d90d0a79967e434a915d72dfb7e2f59fd8575a830210387fd4c1ab7c;
+```
+
+### DEX_TYPE_TO_ADMIN_IMPLEMENTATION_SLOT
+
+```solidity
+uint256 internal constant DEX_TYPE_TO_ADMIN_IMPLEMENTATION_SLOT = 1;
+```
+
+### ADMIN_MODULE_IMPLEMENTATION_ID
+
+```solidity
+uint256 internal constant ADMIN_MODULE_IMPLEMENTATION_ID = 1;
+```
+
+### DEX_VARIABLES_SLOT
+
+```solidity
+uint256 internal constant DEX_VARIABLES_SLOT = 0;
+```
+
+### OP_NONE
+
+```solidity
+uint256 private constant OP_NONE = 0;
+```
+
+### OP_QUOTE
+
+```solidity
+uint256 private constant OP_QUOTE = 1;
+```
+
+### OP_SWAP
+
+```solidity
+uint256 private constant OP_SWAP = 2;
+```
+
+### TRANSIENT_OPERATION
+
+```solidity
+bytes32 private constant TRANSIENT_OPERATION = 0xd1bf29b1640ddef66e06ffda24e1f87fdcc5ae044f603f8e0f4ea9f7f5471287;
+```
+
+### TRANSIENT_INPUT_TOKEN
+
+```solidity
+bytes32 private constant TRANSIENT_INPUT_TOKEN = 0xdd693be3aa78aea8322189a2264134eca4345f348edba9dabb407057949d3f92;
+```
+
+### TRANSIENT_INPUT_OWED
+
+```solidity
+bytes32 private constant TRANSIENT_INPUT_OWED = 0x7122f573cca044b54a637cf5e21ac68c545da0035aee17b19ba85c382cd31d05;
+```
+
+## State Variables
+
+### _pools
+
+```solidity
+mapping(PoolId => StoredPool) internal _pools;
+```
+
+### _initializedPools
+
+PoolKeys of all pools initialized with this hook, in initialization order
+
+```solidity
+PoolKey[] internal _initializedPools;
+```
+
+## Functions
+
+<a id="constructor-ipoolmanager-ifluiddexv2-address-uint256-string"></a>
+
+### constructor
+
+```solidity
+constructor(
+        IPoolManager manager,
+        IFluidDexV2 fluidDexV2_,
+        address fluidLiquidity_,
+        uint256 dexType_,
+        string memory hookVersion
+    ) BaseAggregatorHook(manager, hookVersion);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| manager | `IPoolManager` | PoolManager |
+| fluidDexV2_ | `IFluidDexV2` | Fluid DEX v2 proxy |
+| fluidLiquidity_ | `address` | Fluid Liquidity; must match the dex type's admin module on `fluidDexV2_` |
+| dexType_ | `uint256` | 3 (D3) or 4 (D4); must match the hook address's protocol ID (`F2` for D3, `F4` for D4) |
+| hookVersion | `string` | Display version string |
+
+<a id="initializedlength"></a>
+
+### initializedLength
+
+Number of pools initialized with this hook
+
+```solidity
+function initializedLength() external view returns (uint256);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="initialized-uint256"></a>
+
+### initialized
+
+Returns the PoolKey of an initialized pool
+
+```solidity
+function initialized(uint256 index) external view returns (PoolKey memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| index | `uint256` | The pool index (in initialization order) |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `PoolKey` |  |
+
+<a id="getdexpool-poolid"></a>
+
+### getDexPool
+
+Returns the Fluid pool behind a registered V4 pool
+
+<i>
+
+The Fluid pool is identified by (`dexType`, `dexId`): a D3 and a D4 pool can share a `dexId`
+
+</i>
+
+```solidity
+function getDexPool(PoolId poolId) external view returns (DexPool memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` | The V4 pool ID |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `DexPool` |  |
+
+<a id="startoperationcallback-bytes"></a>
+
+### startOperationCallback
+
+Called by `startOperation` on its caller; its return value is returned (or carried in the revert)
+
+<i>
+
+Runs the swap module, then settles. Only reachable from an operation this hook started.
+
+</i>
+
+```solidity
+function startOperationCallback(bytes calldata data) external override returns (bytes memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| data | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bytes` |  |
+
+<a id="dexcallback-address-address-uint256"></a>
+
+### dexCallback
+
+Called by `settle(..., isCallback = true)` for an ERC20 inflow: transfer `amount` of `token` to `to`
+
+<i>
+
+Pays the swap input from the PoolManager straight to `to`. Bounded by the input the swap module recorded.
+
+</i>
+
+```solidity
+function dexCallback(address token, address to, uint256 amount) external override;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token | `address` |  |
+| to | `address` |  |
+| amount | `uint256` |  |
+
+<a id="_rawquote-bool-int256-poolid"></a>
+
+### _rawQuote
+
+Returns the raw quote from the underlying liquidity source without protocol fees
+
+<i>
+
+Runs the swap inside a quote frame (`quoteInUnlock` in the current unlock, or `unlockCallback` in one
+opened here) and reads the result from the frame's `QuoteResult` revert. Any other revert is bubbled
+unchanged: Fluid's errors (`IFluidDexV2Errors`: swap limits, Liquidity limits or pauses), `InputUnfunded`
+when the PoolManager cannot fund the input at the time of the call, a token's own error, this hook's
+guards, or empty data when the frame runs out of gas (see the contract header on quote gas).
+
+</i>
+
+```solidity
+function _rawQuote(bool zeroToOne, int256 amountSpecified, PoolId poolId)
+        internal
+        override
+        returns (uint256 amountUnspecified);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| zeroToOne | `bool` | Whether the swap is from token0 to token1 |
+| amountSpecified | `int256` | The amount specified (negative for exact-in, positive for exact-out) |
+| poolId | `PoolId` | The pool ID |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountUnspecified | `uint256` | The raw unspecified amount before protocol fee adjustment |
+
+<a id="unlockcallback-bytes"></a>
+
+### unlockCallback
+
+Called by the pool manager on `msg.sender` when the manager is unlocked
+
+<i>
+
+Quote frame for a quote opened by `_rawQuote` while the PoolManager was locked; never returns.
+
+</i>
+
+```solidity
+function unlockCallback(bytes calldata data) external override returns (bytes memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| data | `bytes` | The data that was passed to the call to unlock |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bytes` | Any data that you want to be returned from the unlock call |
+
+<a id="quoteinunlock-bytes"></a>
+
+### quoteInUnlock
+
+Quote frame for a quote made while the PoolManager is already unlocked; never returns
+
+<i>
+
+Only callable by this hook, during a quote
+
+</i>
+
+```solidity
+function quoteInUnlock(bytes calldata data) external;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| data | `bytes` | abi.encode(poolId, zeroForOne, amountSpecified) |
+
+<a id="quoteswap-bytes"></a>
+
+### quoteSwap
+
+The quote's swap: runs exactly what `_conductSwap` runs and returns normally, so the Fluid operation
+completes with all of Fluid's end-of-operation checks
+
+<i>
+
+Only callable by this hook, from a quote frame, which then reverts to unwind it
+
+</i>
+
+```solidity
+function quoteSwap(bytes calldata data) external returns (uint256 amountUnspecified);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| data | `bytes` | abi.encode(poolId, zeroForOne, amountSpecified) |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountUnspecified | `uint256` | The output received from Fluid (exact-in) or the input paid to it (exact-out) |
+
+<a id="_conductswap-currency-currency-swapparams-poolid"></a>
+
+### _conductSwap
+
+Abstract function for contracts to implement conducting the swap on the aggregated liquidity source
+
+<i>
+
+The base's `takeCurrency` is unused: both legs are derived from the registry entry and
+`params.zeroForOne`, and the entry was written from the same PoolKey. `settleCurrency` (the output) is only
+synced here; were it to differ from the registry's output, the full-fill check in `_runSwap` would fail.
+
+</i>
+
+```solidity
+function _conductSwap(Currency settleCurrency, Currency, SwapParams calldata params, PoolId poolId)
+        internal
+        override
+        returns (uint256 amountSettle, uint256 amountTake, bool hasSettled);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| settleCurrency | `Currency` | The currency to be settled on the V4 PoolManager (swapper's output currency) |
+| _ | `Currency` | The currency to be taken from the V4 PoolManager (swapper's input currency) |
+| params | `SwapParams` | The swap parameters |
+| poolId | `PoolId` | The V4 Pool ID |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountSettle | `uint256` | The amount of the currency being settled (swapper's output amount) |
+| amountTake | `uint256` | The amount of the currency being taken (swapper's input amount) |
+| hasSettled | `bool` | Whether the swap has been settled inside of the _conductSwap function |
+
+<a id="pseudototalvaluelocked-poolid"></a>
+
+### pseudoTotalValueLocked
+
+Returns the pseudo TVL: the amount of the UniswapV4 pool's tokens locked in the aggregated pool
+
+<i>
+
+Always reverts with `PseudoTotalValueLockedNotSupported` (see the contract header). Quotes and swaps do not
+use it.
+
+</i>
+
+```solidity
+function pseudoTotalValueLocked(PoolId) external pure override returns (uint256, uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolId` | The pool ID of the UniswapV4 pool |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` | The amount of token0 in the aggregated pool |
+| &lt;none&gt; | `uint256` | The amount of token1 in the aggregated pool |
+
+<a id="_reserves-poolid"></a>
+
+### _reserves
+
+The external liquidity source's reserves for `poolId`, in the V4 pool's token order
+
+<i>
+
+Fluid DEX v2 keeps no per-pool balance to report (see `pseudoTotalValueLocked`), so the hook opts out of
+URC-3: `getReserves` and `getEffectiveLiquidity` revert `HookStatsNotSupported`.
+
+</i>
+
+```solidity
+function _reserves(PoolId) internal pure override returns (uint256, uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_supportshookstats"></a>
+
+### _supportsHookStats
+
+Whether the hook reports URC-3 stats (advertised through ERC-165)
+
+```solidity
+function _supportsHookStats() internal pure override returns (bool);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bool` |  |
+
+<a id="_beforeinitialize-address-poolkey-uint160"></a>
+
+### _beforeInitialize
+
+<i>
+
+Resolves the PoolKey to a controller-less DexKey of `dexType` and requires the Fluid pool to exist. The
+encoding is a bijection, so no pool can be registered twice under different PoolKeys.
+
+</i>
+
+```solidity
+function _beforeInitialize(address, PoolKey calldata key, uint160) internal override returns (bytes4);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `address` |  |
+| key | `PoolKey` |  |
+| _ | `uint160` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bytes4` |  |
+
+<a id="_runswap-currency-poolid-bool-int256"></a>
+
+### _runSwap
+
+<i>
+
+The swap, shared by `_conductSwap` and `quoteSwap`: runs the Fluid operation and requires exactly the
+swap module's output to have reached the PoolManager (ERC20, synced then settled) or this hook (native)
+
+</i>
+
+```solidity
+function _runSwap(Currency output, PoolId poolId, bool zeroForOne, int256 amountSpecified)
+        private
+        returns (uint256 amountIn, uint256 amountOut);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| output | `Currency` |  |
+| poolId | `PoolId` |  |
+| zeroForOne | `bool` |  |
+| amountSpecified | `int256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountIn | `uint256` | The input paid to Fluid |
+| amountOut | `uint256` | The output received; for exact-out, the requested output by construction (`_swap`) |
+
+<a id="_quoteframe-bytes"></a>
+
+### _quoteFrame
+
+<i>
+
+Runs `quoteSwap` and reverts with its result, unwinding the swap. Only this frame raises `QuoteResult`,
+and only after `quoteSwap` returned: token code runs inside the swap and could revert with a forged
+`QuoteResult`, so one coming out of `quoteSwap` is replaced with `UnexpectedQuoteResult`.
+
+</i>
+
+```solidity
+function _quoteFrame(bytes calldata data) private;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| data | `bytes` |  |
+
+<a id="_swap-ifluiddexv2-dexkey-bool-bool-uint256"></a>
+
+### _swap
+
+<i>
+
+Runs Fluid's swap module. Shared by quotes and swaps, so both price identically.
+
+</i>
+
+```solidity
+function _swap(IFluidDexV2.DexKey memory dexKey, bool swap0To1, bool exactInput, uint256 amount)
+        private
+        returns (uint256 amountIn, uint256 amountOut);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexKey | `IFluidDexV2.DexKey` |  |
+| swap0To1 | `bool` |  |
+| exactInput | `bool` |  |
+| amount | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountIn | `uint256` | The input owed to Fluid |
+| amountOut | `uint256` | The output Fluid owes |
+
+<a id="_payinput-address-uint256"></a>
+
+### _payInput
+
+<i>
+
+Settles the input leg, which must pay Fluid exactly `amountIn`: native ETH is taken from the PoolManager and
+sent as msg.value (Fluid refunds any value it does not consume, which would be left in this hook while
+the swapper pays `amountIn`, so none may come back); an ERC20 is pulled through `dexCallback`.
+
+</i>
+
+```solidity
+function _payInput(address tokenIn, uint256 amountIn) private;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| tokenIn | `address` |  |
+| amountIn | `uint256` |  |
+
+<a id="_getpool-poolid"></a>
+
+### _getPool
+
+```solidity
+function _getPool(PoolId poolId) internal view returns (StoredPool memory pool);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `StoredPool` |  |
+
+<a id="_requirepool-poolid"></a>
+
+### _requirePool
+
+<i>
+
+Existence check reading only the first slot (which the swap reads next anyway)
+
+</i>
+
+```solidity
+function _requirePool(PoolId poolId) internal view;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| poolId | `PoolId` |  |
+
+<a id="_dexkey-storedpool"></a>
+
+### _dexKey
+
+```solidity
+function _dexKey(StoredPool memory pool) private pure returns (IFluidDexV2.DexKey memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| pool | `StoredPool` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `IFluidDexV2.DexKey` |  |
+
+<a id="_requirequote"></a>
+
+### _requireQuote
+
+```solidity
+function _requireQuote() private view;
+```
+
+<a id="_requirefunded-currency-uint256"></a>
+
+### _requireFunded
+
+<i>
+
+The PoolManager pays the input with `take` from its own balance; fail with a dedicated error rather than
+the token's transfer error, so an unfunded quote can be told apart from an unfillable trade
+
+</i>
+
+```solidity
+function _requireFunded(Currency currency, uint256 amount) private view;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| currency | `Currency` |  |
+| amount | `uint256` |  |
+
+<a id="_tofluidtoken-currency"></a>
+
+### _toFluidToken
+
+```solidity
+function _toFluidToken(Currency currency) private pure returns (address token);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| currency | `Currency` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token | `address` |  |
+
+<a id="_adminmoduleslot-uint256"></a>
+
+### _adminModuleSlot
+
+<i>
+
+Slot of the admin module registered for `dexType_` (`DexV2BaseSlotsLink` triple mapping at slot 1)
+
+</i>
+
+```solidity
+function _adminModuleSlot(uint256 dexType_) private pure returns (bytes32);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexType_ | `uint256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bytes32` |  |
+
+<a id="_dexdoublemappingslot-uint256-bytes32"></a>
+
+### _dexDoubleMappingSlot
+
+<i>
+
+Slot of `mapping(uint256 dexType => mapping(bytes32 dexId => uint256))` at `slot` in the dex proxy
+
+</i>
+
+```solidity
+function _dexDoubleMappingSlot(uint256 slot, bytes32 dexId) internal view returns (bytes32);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| slot | `uint256` |  |
+| dexId | `bytes32` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bytes32` |  |
+
+<a id="_abs-int256"></a>
+
+### _abs
+
+```solidity
+function _abs(int256 x) private pure returns (uint256);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| x | `int256` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `uint256` |  |
+
+<a id="_operation"></a>
+
+### _operation
+
+```solidity
+function _operation() private view returns (uint256 op);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| op | `uint256` |  |
+
+<a id="_setoperation-uint256"></a>
+
+### _setOperation
+
+```solidity
+function _setOperation(uint256 op) private;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| op | `uint256` |  |
+
+<a id="_inputtoken"></a>
+
+### _inputToken
+
+```solidity
+function _inputToken() private view returns (address token);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token | `address` |  |
+
+<a id="_setinputtoken-address"></a>
+
+### _setInputToken
+
+```solidity
+function _setInputToken(address token) private;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token | `address` |  |
+
+<a id="_inputowed"></a>
+
+### _inputOwed
+
+```solidity
+function _inputOwed() private view returns (uint256 owed);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| owed | `uint256` |  |
+
+<a id="_setinputowed-uint256"></a>
+
+### _setInputOwed
+
+```solidity
+function _setInputOwed(uint256 owed) private;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| owed | `uint256` |  |
+
+<a id="receive"></a>
+
+### receive
+
+Accepts native ETH only while this hook runs a Fluid operation (PoolManager `take`, Fluid payouts)
+
+```solidity
+receive() external payable override;
+```
+
+## Errors
+
+### InvalidDexType
+
+`dexType` is not 3 or 4, or does not match the hook address's protocol ID (F2 = D3, F4 = D4)
+
+```solidity
+error InvalidDexType(uint256 dexType, uint8 protocolId);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexType | `uint256` |  |
+| protocolId | `uint8` |  |
+
+### DexTypeNotDeployed
+
+The dex proxy has no admin module registered for `dexType` (the dex type is not deployed)
+
+```solidity
+error DexTypeNotDeployed(uint256 dexType);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexType | `uint256` |  |
+
+### FluidLiquidityMismatch
+
+`fluidLiquidity` is not the Liquidity the dex's admin module for this dex type was built with
+
+```solidity
+error FluidLiquidityMismatch(address fluidLiquidity, uint256 moduleDexType, address moduleLiquidity);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| fluidLiquidity | `address` |  |
+| moduleDexType | `uint256` |  |
+| moduleLiquidity | `address` |  |
+
+### UnsupportedCurrency
+
+```solidity
+error UnsupportedCurrency(address currency);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| currency | `address` |  |
+
+### PseudoTotalValueLockedNotSupported
+
+Fluid DEX v2 keeps no per-pool balance that measures a pool's liquidity; size swaps with `quote`
+
+```solidity
+error PseudoTotalValueLockedNotSupported();
+```
+
+### DexPoolNotInitialized
+
+No Fluid pool of this dex type exists under the DexKey (or the key lies outside Fluid's bounds)
+
+```solidity
+error DexPoolNotInitialized(bytes32 dexId);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexId | `bytes32` |  |
+
+### UnauthorizedCaller
+
+A gated entry point was called by `caller` instead of `expected` (the dex proxy for the Fluid
+callbacks, the PoolManager for `unlockCallback`, this hook for the quote frames)
+
+```solidity
+error UnauthorizedCaller(address caller, address expected);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| caller | `address` |  |
+| expected | `address` |  |
+
+### CallbackOutsideOperation
+
+A Fluid callback arrived while this hook runs no operation
+
+```solidity
+error CallbackOutsideOperation();
+```
+
+### NotInQuote
+
+A quote frame was entered while the active operation (0 none, 1 quote, 2 swap) is not a quote
+
+```solidity
+error NotInQuote(uint256 operation);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| operation | `uint256` |  |
+
+### InputUnfunded
+
+The PoolManager holds less of the input `currency` (address(0) for ETH) than the swap must pay Fluid
+
+```solidity
+error InputUnfunded(address currency, uint256 needed, uint256 available);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| currency | `address` |  |
+| needed | `uint256` |  |
+| available | `uint256` |  |
+
+### Reentrancy
+
+```solidity
+error Reentrancy();
+```
+
+### UnexpectedCallbackToken
+
+```solidity
+error UnexpectedCallbackToken(address token);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token | `address` |  |
+
+### UnexpectedCallbackRecipient
+
+```solidity
+error UnexpectedCallbackRecipient(address to);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| to | `address` |  |
+
+### InputOverpull
+
+```solidity
+error InputOverpull(uint256 requested, uint256 owed);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| requested | `uint256` |  |
+| owed | `uint256` |  |
+
+### InputNotFullyPaid
+
+```solidity
+error InputNotFullyPaid(uint256 remaining);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| remaining | `uint256` |  |
+
+### UnexpectedQuoteResult
+
+```solidity
+error UnexpectedQuoteResult();
+```
+
+### UnexpectedSettleAmount
+
+```solidity
+error UnexpectedSettleAmount(uint256 expected, uint256 settled);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| expected | `uint256` |  |
+| settled | `uint256` |  |
+
+### NativeTransferNotAllowed
+
+```solidity
+error NativeTransferNotAllowed();
+```
+
+### QuoteResult
+
+Raised by the quote frame once the swap completed; carries the quote out while unwinding the swap
+
+```solidity
+error QuoteResult(uint256 amountUnspecified);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| amountUnspecified | `uint256` |  |
+
+## Structs
+
+### DexPool
+
+A registered Fluid pool, as returned by `getDexPool`
+
+```solidity
+struct DexPool {
+        IFluidDexV2.DexKey dexKey;
+        bytes32 dexId;
+        bool isReversed;
+    }
+```
+
+**Properties**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexKey | `IFluidDexV2.DexKey` | The Fluid DexKey (token0 &lt; token1 in Fluid's ordering, native as the 0xEeee sentinel) |
+| dexId | `bytes32` | keccak256(abi.encode(dexKey)); identifies the Fluid pool together with `dexType` |
+| isReversed | `bool` | True when the V4 currency0 is Fluid's token1. Only native pools can differ: V4 sorts ETH as<br/>address(0) (always first), Fluid as the 0xEeee sentinel (after any token below it, e.g. USDC) |
+
+### StoredPool
+
+<i>
+
+Storage form of a registered pool in two slots: the controller is always zero and `dexId` is derived.
+`token0` is never zero for a registered pool (V4's native address(0) is stored as Fluid's sentinel).
+
+</i>
+
+```solidity
+struct StoredPool {
+        address token0;
+        uint24 fee;
+        uint24 tickSpacing;
+        bool isReversed;
+        address token1;
+    }
+```
+
+**Properties**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token0 | `address` |  |
+| fee | `uint24` |  |
+| tickSpacing | `uint24` |  |
+| isReversed | `bool` |  |
+| token1 | `address` |  |
+
