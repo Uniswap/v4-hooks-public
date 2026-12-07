@@ -1,0 +1,32 @@
+---
+title: "IFluidDexV2AdminModule"
+description: "The admin module registered on the dex proxy for a dex type"
+---
+
+# IFluidDexV2AdminModule
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/ae686130c1b1f7800dae3fa3c62cdfac16b14483/src/aggregator-hooks/implementations/FluidDexV2/interfaces/IFluidDexV2.sol)
+
+**Title:** IFluidDexV2AdminModule
+
+The admin module registered on the dex proxy for a dex type
+
+## Functions
+
+<a id="getdextypeandliquidityaddr"></a>
+
+### getDexTypeAndLiquidityAddr
+
+The module's dex type and the Fluid Liquidity it was built for (checked by Fluid at registration)
+
+```solidity
+function getDexTypeAndLiquidityAddr() external view returns (uint256 dexType, address liquidity);
+```
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexType | `uint256` |  |
+| liquidity | `address` |  |
+

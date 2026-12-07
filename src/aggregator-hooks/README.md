@@ -28,8 +28,9 @@ First-byte ID table:
 | C1  | StableSwap         |
 | C2  | StableSwap-NG      |
 | F1  | FluidDexT1         |
-| F2  | FluidDexV2         |
+| F2  | FluidDexV2 (D3)    |
 | F3  | FluidDexLite       |
+| F4  | FluidDexV2 (D4)    |
 | 71  | TempoExchange      |
 | 03  | Uniswap V3         |
 | A1  | Slipstream         |
@@ -133,13 +134,72 @@ Curve interfaces, matching Curve's ABIs are defined inside the project. This is 
 
 ### Fluid (Instadapp)
 
-One hook is deployed per Fluid pool.
+One hook is deployed per Fluid DEX T1 / Lite pool. Fluid DEX v2 uses one singleton hook per dex type.
 
-| Pool Type        | Implementation           | Description                                                    |
-| ---------------- | ------------------------ | -------------------------------------------------------------- |
-| **FluidDexT1**   | `FluidDexT1Aggregator`   | Fluid DEX v1 pools with collateral and debt reserves           |
-| **FluidDexLite** | `FluidDexLiteAggregator` | Lightweight Fluid DEX pools                                    |
-| **FluidDexV2**   | `FluidDexV2Aggregator`   | Fluid DEX v2 concentrated liquidity pools (Mainnet launch TBD) |
+| Pool Type        | Implementation           | Description                                                              |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------ |
+| **FluidDexT1**   | `FluidDexT1Aggregator`   | Fluid DEX v1 pools with collateral and debt reserves                     |
+| **FluidDexLite** | `FluidDexLiteAggregator` | Lightweight Fluid DEX pools                                              |
+| **FluidDexV2**   | `FluidDexV2Aggregator`   | Fluid DEX v2 concentrated liquidity pools (D3 smart collateral, D4 debt) |
+
+#### Fluid DEX v2
+
+Fluid DEX v2 is a singleton (`FluidDexV2` proxy) holding every pool, identified by a `DexKey`
+`(token0, token1, fee, tickSpacing, controller)` and a dex type. `FluidDexV2Aggregator` is deployed once per dex type,
+because a D3 and a D4 pool can share the same `DexKey`: ID `F2` with `dexType = 3`, ID `F4` with `dexType = 4`.
+
+- **PoolKey encoding:** the pool's tokens (Fluid's native sentinel `0xEeee…EEeE` ↔ `address(0)`), the `DexKey` fee
+  (`LPFeeLibrary.DYNAMIC_FEE_FLAG` for a Fluid dynamic-fee pool) and tick spacing. Only controller-less pools are
+  supported. The mapping is 1:1, so there is no duplicate-pool guard. Fluid currently creates pools only with a static
+  fee of at most 65535 (or the dynamic-fee marker) and a tick spacing of at most 500; the hook does not check these
+  bounds, so a key outside them fails with the same `DexPoolNotInitialized` as a key whose Fluid pool does not exist
+  yet. A Fluid pool is identified by `(dexType, dexId)`: the D3 and D4 hooks report the same `dexId` for pools sharing a
+  `DexKey`.
+- **Shared liquidity:** pools of this hook are not independent venues, so hook-address deduplication is not enough. All
+  pools of both dex types settle from the dex's single balance per token (its float, shared by both hooks) and, beyond
+  it, from one Fluid Liquidity position per token held by the dex: all D3 pools share one Liquidity withdrawal limit per
+  token, all D4 pools one borrow limit per token. Two pools paying out the same token can each quote successfully
+  while only the first swap fills, and the second reverts as a whole (no partial fills). Treat same-token pools of
+  this hook as one liquidity source and size them through `quote` sequentially, not in parallel.
+- **Swaps** run Fluid's own swap module inside `startOperation` and settle the input from the PoolManager through
+  `dexCallback` (or `msg.value` for ETH) and the output to the PoolManager (native ETH output to the hook, which the
+  base contract then settles).
+- **Quotes** run the swap itself and then revert with `QuoteResult(result)` (Fluid has no on-chain quoter). Inside an
+  unlock (the caller's, or one the quote opens) the hook calls itself to run exactly the swap's code: the input is
+  borrowed from the PoolManager with `take`, the output is synced and settled into the PoolManager, and Fluid's operation
+  completes. The calling frame then reverts with the result, and a `QuoteResult` raised from inside the swap (by token
+  code) is never taken as one. Every Fluid and Liquidity check (swap limits, pauses and limits on either token, D4
+  borrow-cap syncs, end-of-operation checks, native ETH) applies to the quote as to the swap. The `take` uses the
+  PoolManager's balance of the input token at the time of the call (see
+  [Integration requirements](#integration-requirements)); when it is short, quote and swap revert with
+  `InputUnfunded(currency, needed, available)`, which tells an unfunded quote apart from an unfillable trade. A lone
+  quote matches a single swap that is paid for afterwards, except an exact-output swap on a pool with a Uniswap
+  protocol fee: the base contract also takes that fee from the PoolManager in the input currency inside `beforeSwap`,
+  which the quote only adds arithmetically, so the swap additionally needs the fee in the PoolManager. Inside a longer
+  route (input paid first, delivered by an earlier hop, or taken by another hop) the balance, and so the outcome, can
+  differ.
+- **Quote errors and gas:** a quote bubbles Fluid's errors unchanged (`IFluidDexV2Errors`: `FluidDexV2Error`,
+  `FluidDexV2D3D4Error`, `FluidLiquidityError`, each with Fluid's numeric ID). A quote executes the swap, so it costs
+  about as much gas, with all storage cold, growing with the initialized ticks crossed (roughly 18k to 56k each; about
+  565k near the top of the live D3 USDC/USDT pool's fillable range, above a 500k sampling budget). An out-of-gas quote
+  reverts with empty data, and so in practice does an amount beyond the fillable range (Fluid walks to the last
+  initialized tick before rejecting it, about 11.7M gas): size the budget per pool and retry an empty revert with a
+  larger one before reading it as unfillable.
+- **Swap limits:** Fluid never partially fills. A swap (and its quote) reverts when it needs liquidity beyond the last
+  initialized tick (211004); when the input or output is below 1e4 or above 2^128 token units (212004), or below 1e4 or
+  above 2^86 in Fluid's 9-decimal raw-adjusted units (212005: about `1e4 * 10^(decimals - 9)` units for tokens with more
+  than 9 decimals, e.g. ~1.1e13 wei of ETH); and when the relative sqrt-price move is above 20% (about +44% / -36% in
+  price) or below 5e-10 (212006, a minimum trade size on deep pools).
+- **No pseudo TVL:** `pseudoTotalValueLocked` reverts (`PseudoTotalValueLockedNotSupported`). Fluid DEX v2 pools share
+  the dex's token balances and Liquidity positions, so there is no per-pool balance, and the only per-pool figure Fluid
+  keeps (its reserve counter) includes every LP and protocol fee ever charged and does not bound a swap's output. Size
+  swaps with `quote` (or URC-4 `getIndicativeQuote`), which is unaffected. For the same reason the hook opts out of URC-3:
+  `getReserves` and `getEffectiveLiquidity` revert `HookStatsNotSupported`.
+- **Fluid storage layout:** pool existence and the constructor's admin-module check read Fluid's storage through
+  hard-coded slots mirrored from its slot libraries, which nothing verifies at runtime. Re-check them after every Fluid
+  upgrade; swaps and quotes use Fluid's ABI and are unaffected.
+- **Deployment:** the constructor requires the dex type to match the address's protocol ID and `fluidLiquidity` to be
+  the Liquidity reported by the dex type's admin module on the dex proxy (`getDexTypeAndLiquidityAddr`).
 
 #### Defined interfaces
 
@@ -273,12 +333,28 @@ implementations/
 
 All aggregators extend `BaseAggregatorHook`, which provides the base hook functionality for routing swaps through external liquidity sources.
 
+### Integration requirements
+
+Every aggregator hook runs the external swap inside `beforeSwap`, before the router settles. Routers must account for two
+things:
+
+- **Input liquidity:** the hook pays the external pool by `take`-ing the swapper's input from the PoolManager, so the
+  PoolManager must hold that much of the input token when the hop runs. A router that settles after `swap` relies on the
+  PoolManager's existing balance; one that settles the input first (`SETTLE`, then `SWAP`) does not. Exact-output
+  routes have no such cure: the V4Router runs their hops from the last one backwards, so every aggregator-hook hop
+  after the first takes its input (an intermediate token, never the router's own input) before any hop has produced
+  it, and the PoolManager must already hold it from unrelated liquidity. Quote and execute such intents as exact-input
+  routes where the intermediate is not otherwise held.
+- **Settle transfers before swapping:** the hook pays its output with `sync`, transfer, `settle`, which uses the
+  PoolManager's single synced-currency slot. A router must complete each ERC20 payment before calling `swap`: a pending
+  `sync` left across a swap is overwritten, and the payment is not credited.
+
 ### Uniswap Requests for Comment (URC-2, URC-3, URC-4)
 
 `BaseAggregatorHook` conforms to the [URCs](https://github.com/Uniswap/URCs) for custom-accounting hooks. These apply to hooks deployed from this version on; already deployed hooks keep the interface they were deployed with.
 
 - **URC-2 `HookSwap`**: one `HookSwap(PoolId indexed id, address indexed sender, int128 amount0, int128 amount1, uint24 swapFee)` per swap, with the hook's fill in pool token order **from the swapper's perspective** (negative = paid by the swapper, positive = paid to the swapper) after the protocol fee. `swapFee` is the protocol fee rate applied by the hook, in pips (`0` when no fee was taken, e.g. no token jar). Amounts that do not fit `int128` revert rather than truncate. Earlier deployments emit `int256` amounts with the opposite sign (the hook's own delta), under a different event signature and topic.
-- **URC-3 `IHookStats`**: `getReserves(key)` and `getEffectiveLiquidity(key)` report the external source's reserves for the pool (effective liquidity defaults to the reserves), and `hook()` returns the hook itself. Keys that are not initialized pools of the hook revert `PoolDoesNotExist`. Implementations provide the reserves through `_reserves(poolId)`, a `view`; `pseudoTotalValueLocked` returns the same values. Where the reported figure is not simply the pool's own token balances, the implementation documents its basis (LitePSM: the stable side is `buf`; Uniswap V3 family: pool balances including uncollected fees and the principal of burned but uncollected positions). **Fluid** (DexT1, DexLite), **Tempo** and **UniswapX** opt out (`_supportsHookStats() == false`): Fluid's reserves are only readable through non-view resolvers (`staticcall` returns zero reserves for DexT1, and DexLite pools can read an external center price that may write state), Tempo's exchange only exposes its total balance of each token, which every pair sharing the token would report in full, and UniswapX has no on-chain reserves. For those hooks `getReserves`/`getEffectiveLiquidity` revert and `pseudoTotalValueLocked` keeps its previous behaviour.
+- **URC-3 `IHookStats`**: `getReserves(key)` and `getEffectiveLiquidity(key)` report the external source's reserves for the pool (effective liquidity defaults to the reserves), and `hook()` returns the hook itself. Keys that are not initialized pools of the hook revert `PoolDoesNotExist`. Implementations provide the reserves through `_reserves(poolId)`, a `view`; `pseudoTotalValueLocked` returns the same values. Where the reported figure is not simply the pool's own token balances, the implementation documents its basis (LitePSM: the stable side is `buf`; Uniswap V3 family: pool balances including uncollected fees and the principal of burned but uncollected positions). **Fluid** (DexT1, DexLite, DEX v2), **Tempo** and **UniswapX** opt out (`_supportsHookStats() == false`): Fluid's reserves are only readable through non-view resolvers (`staticcall` returns zero reserves for DexT1, and DexLite pools can read an external center price that may write state), Fluid DEX v2 keeps no per-pool balance at all (see its section), Tempo's exchange only exposes its total balance of each token, which every pair sharing the token would report in full, and UniswapX has no on-chain reserves. For those hooks `getReserves`/`getEffectiveLiquidity` revert and `pseudoTotalValueLocked` keeps its previous behaviour (Fluid DEX v2: it reverts).
 - **URC-4 `IALFHook`**: `getIndicativeQuote(key, zeroForOne, amountSpecified, hookData)` prices through `quote` (protocol fee included), returns `0` for a zero amount or when the source cannot price the swap (no liquidity, unfillable, paused), and reverts `PoolDoesNotExist` for foreign keys. Hooks that need no payload ignore `hookData`; `hookData`-driven hooks revert `MissingHookData` when it is empty and `MalformedHookData` when it cannot be decoded (checked before the zero-amount shortcut). UniswapX additionally reverts `OrderReactorMismatch` for an order addressed to another reactor and `OrderInputMismatch` / `OrderOutputMismatch` when the order's tokens do not match the pool and direction, re-raises the reactor's (or Permit2's) error for an order it cannot resolve (expired, filled, bad signature, unfunded maker), reverts `MalformedHookData` for an order the reactor cannot decode, and returns `0` for an amount the order cannot serve. The Uniswap V3 family returns `0` when the pool reaches its price limit before filling the specified amount (`quote` reverts `PartialFill`, as the swap would). An inner quote that runs out of gas reverts `QuoteOutOfGas` instead of returning `0`; since the gas can run out several calls deep and the calls in between may replace the empty revert with their own error, any failure that leaves at most 1/8 of the gas is treated as out of gas. `isLive()` is `true` by default. It is `false` for Velodrome V2 while its factory is paused, for Fluid DEX T1 while Fluid has paused swaps and arbitrage on the pool, for Fluid DEX Lite while the dex's `_dexVariables` entry is zero (how Fluid deprecated the mainnet DEX Lite dexes in September 2026), and for LitePSM when both `sellGem` and `buyGem` are halted (`tin == tout == HALTED`). Curve StableSwap and StableSwap-NG stay `true`: the older Curve pools keep their kill flag private, and NG pools have no hook-wide halt. A halted source still quotes `0`. `maxGas()` defaults to 1,000,000 (Velodrome V2: 300,000; Uniswap V3 family: 3,000,000, since a quote crosses one tick range at a time and larger quotes can exceed it). `swapToPrice` is unsupported and returns `(0, 0)`.
 - **ERC-165**: `supportsInterface` returns `true` for `IERC165`, `IV4ProtocolFeeRuleset` (see Protocol Fees) and `IALFHook`, and for `IHookStats` unless the hook opts out.
 

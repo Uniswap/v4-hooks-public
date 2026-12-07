@@ -1,0 +1,61 @@
+---
+title: "IFluidDexV2Callbacks"
+description: "Callbacks Fluid DEX v2 makes on the contract that started an operation"
+---
+
+# IFluidDexV2Callbacks
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/fb335aaf86d005a5f4076d063717dfd28daa9cb0/src/aggregator-hooks/implementations/FluidDexV2/interfaces/IFluidDexV2.sol)
+
+**Title:** IFluidDexV2Callbacks
+
+Callbacks Fluid DEX v2 makes on the contract that started an operation
+
+## Functions
+
+<a id="startoperationcallback-bytes"></a>
+
+### startOperationCallback
+
+Called by `startOperation` on its caller; its return value is returned (or carried in the revert)
+
+```solidity
+function startOperationCallback(bytes calldata data) external returns (bytes memory);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| data | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bytes` |  |
+
+<a id="dexcallback-address-address-uint256"></a>
+
+### dexCallback
+
+Called by `settle(..., isCallback = true)` for an ERC20 inflow: transfer `amount` of `token` to `to`
+
+<i>
+
+`to` is the dex proxy or Fluid Liquidity, depending on which one serves the settle
+
+</i>
+
+```solidity
+function dexCallback(address token, address to, uint256 amount) external;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token | `address` |  |
+| to | `address` |  |
+| amount | `uint256` |  |
+

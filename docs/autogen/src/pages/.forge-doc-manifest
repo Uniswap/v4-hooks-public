@@ -12,6 +12,12 @@ src/aggregator-hooks/implementations/FluidDexT1/interfaces/interface.IDexCallbac
 src/aggregator-hooks/implementations/FluidDexT1/interfaces/interface.IFluidDexReservesResolver.mdx
 src/aggregator-hooks/implementations/FluidDexT1/interfaces/interface.IFluidDexResolver.mdx
 src/aggregator-hooks/implementations/FluidDexT1/interfaces/interface.IFluidDexT1.mdx
+src/aggregator-hooks/implementations/FluidDexV2/contract.FluidDexV2Aggregator.mdx
+src/aggregator-hooks/implementations/FluidDexV2/interfaces/interface.IFluidDexV2.mdx
+src/aggregator-hooks/implementations/FluidDexV2/interfaces/interface.IFluidDexV2AdminModule.mdx
+src/aggregator-hooks/implementations/FluidDexV2/interfaces/interface.IFluidDexV2Callbacks.mdx
+src/aggregator-hooks/implementations/FluidDexV2/interfaces/interface.IFluidDexV2Errors.mdx
+src/aggregator-hooks/implementations/FluidDexV2/interfaces/interface.IFluidDexV2SwapModule.mdx
 src/aggregator-hooks/implementations/LitePSM/contract.LitePSMAggregator.mdx
 src/aggregator-hooks/implementations/LitePSM/interfaces/interface.ILitePSM.mdx
 src/aggregator-hooks/implementations/PancakeSwapV3/contract.PancakeSwapV3Aggregator.mdx

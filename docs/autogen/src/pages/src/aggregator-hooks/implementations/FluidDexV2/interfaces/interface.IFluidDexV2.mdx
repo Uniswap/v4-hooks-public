@@ -1,0 +1,191 @@
+---
+title: "IFluidDexV2"
+description: "Subset of the Fluid DEX v2 singleton (`FluidDexV2`, behind `FluidDexV2Proxy`) used by the aggregator hook"
+---
+
+# IFluidDexV2
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/f9f74e3bb52e598e31c60780595c96f33e6ad9fa/src/aggregator-hooks/implementations/FluidDexV2/interfaces/IFluidDexV2.sol)
+
+**Title:** IFluidDexV2
+
+Subset of the Fluid DEX v2 singleton (`FluidDexV2`, behind `FluidDexV2Proxy`) used by the aggregator hook
+
+<i>
+
+Mirrors `contracts/protocols/dexV2/base/core/main.sol` of the verified mainnet implementation
+(0x81f4036b479d3a99c35577f2a090ae13a8115e19, solc 0.8.36). Fluid's sources pin `pragma solidity 0.8.36`, so the
+interface is redeclared here.
+
+</i>
+
+## Functions
+
+<a id="startoperation-bytes"></a>
+
+### startOperation
+
+Starts an operation and calls `startOperationCallback(data)` on msg.sender
+
+<i>
+
+Reverts with `PendingTransfersNotCleared(result)` when pending amounts remain after the callback, carrying
+the callback's return value. A nested call reverts with empty revert data.
+
+</i>
+
+```solidity
+function startOperation(bytes calldata data) external returns (bytes memory result);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| data | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| result | `bytes` |  |
+
+<a id="operate-uint256-uint256-bytes"></a>
+
+### operate
+
+Delegatecalls a module of a dex type (implementation id 1 = swap module)
+
+```solidity
+function operate(uint256 dexType, uint256 implementationId, bytes memory data)
+        external
+        returns (bytes memory returnData);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| dexType | `uint256` |  |
+| implementationId | `uint256` |  |
+| data | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| returnData | `bytes` |  |
+
+<a id="settle-address-int256-int256-int256-address-bool"></a>
+
+### settle
+
+Settles the caller's pending amounts of `token`. The net amount `supplyAmount + storeAmount -
+borrowAmount` flows into Fluid when positive and out of it when negative.
+
+<i>
+
+Sentinels (verified implementation 0x81f4036b479d3a99c35577f2a090ae13a8115e19): `type(int128).max` and
+`type(int128).min` are equivalent. On `supplyAmount` / `borrowAmount` either resolves to the caller's full
+pending supply / borrow amount of `token`. On `storeAmount` either resolves to `borrowAmount -
+supplyAmount` (settling from the caller's stored balance, with no token transfer), not to a pending amount.
+`to == address(0)` defaults to msg.sender and is only used when the net amount flows out of Fluid. An ERC20
+inflow is pulled with `dexCallback` when `isCallback` is true (else by `transferFrom`); a native inflow is
+always paid by msg.value, whatever `isCallback` is.
+
+</i>
+
+```solidity
+function settle(
+        address token,
+        int256 supplyAmount,
+        int256 borrowAmount,
+        int256 storeAmount,
+        address to,
+        bool isCallback
+    ) external payable;
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token | `address` |  |
+| supplyAmount | `int256` |  |
+| borrowAmount | `int256` |  |
+| storeAmount | `int256` |  |
+| to | `address` |  |
+| isCallback | `bool` |  |
+
+<a id="readfromstorage-bytes32"></a>
+
+### readFromStorage
+
+Reads a raw storage word of the proxy
+
+```solidity
+function readFromStorage(bytes32 slot) external view returns (uint256 result);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| slot | `bytes32` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| result | `uint256` |  |
+
+## Errors
+
+### PendingTransfersNotCleared
+
+Raised by `startOperation` when pending amounts remain; carries the callback's return value
+
+<i>
+
+Unreachable through `FluidDexV2Aggregator`, which clears every pending amount before its callback returns
+
+</i>
+
+```solidity
+error PendingTransfersNotCleared(bytes data);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| data | `bytes` |  |
+
+## Structs
+
+### DexKey
+
+Identifies a D3 / D4 pool. `dexId = keccak256(abi.encode(dexKey))`; token0 &lt; token1 by address, native
+ETH is `0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE`
+
+```solidity
+struct DexKey {
+        address token0;
+        address token1;
+        /// @dev static LP fee (1e6 = 100%, at most 65535) or type(uint24).max for a dynamic-fee pool
+        uint24 fee;
+        uint24 tickSpacing;
+        address controller;
+    }
+```
+
+**Properties**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| token0 | `address` |  |
+| token1 | `address` |  |
+| fee | `uint24` |  |
+| tickSpacing | `uint24` |  |
+| controller | `address` |  |
+

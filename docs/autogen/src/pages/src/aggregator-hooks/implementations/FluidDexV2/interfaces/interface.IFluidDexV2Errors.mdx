@@ -1,0 +1,59 @@
+---
+title: "IFluidDexV2Errors"
+description: "The Fluid error families a swap or quote through `FluidDexV2Aggregator` can bubble. The `uint256` is Fluid's numeric error ID (`errorTypes.sol` of the respective contract)."
+---
+
+# IFluidDexV2Errors
+
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/de71fcb3f9158957bd84c3a2fef624ee44ef538f/src/aggregator-hooks/implementations/FluidDexV2/interfaces/IFluidDexV2.sol)
+
+**Title:** IFluidDexV2Errors
+
+The Fluid error families a swap or quote through `FluidDexV2Aggregator` can bubble. The `uint256` is Fluid's
+numeric error ID (`errorTypes.sol` of the respective contract).
+
+## Errors
+
+### FluidDexV2Error
+
+Raised by the dex proxy (base: operations, settle, admin)
+
+```solidity
+error FluidDexV2Error(uint256 errorId);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| errorId | `uint256` |  |
+
+### FluidDexV2D3D4Error
+
+Raised by the D3 / D4 modules (e.g. 211004 no liquidity beyond the last initialized tick, 212004 /
+212005 amount limits, 212006 sqrt price change out of bounds)
+
+```solidity
+error FluidDexV2D3D4Error(uint256 errorId);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| errorId | `uint256` |  |
+
+### FluidLiquidityError
+
+Raised by Fluid Liquidity on a settle served by it (e.g. 11002 user paused, withdrawal / borrow limits)
+
+```solidity
+error FluidLiquidityError(uint256 errorId);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| errorId | `uint256` |  |
+
