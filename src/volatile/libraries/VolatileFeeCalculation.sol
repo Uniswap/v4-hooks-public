@@ -36,7 +36,7 @@ library VolatileFeeCalculation {
 
         // Q48 sqrt-price ratio of smaller/larger price.
         uint256 sqrtRatioX48 = increased
-            ? uint256(sqrtPriceRefX96) * Q48 / sqrtPriceNewX96  // ref is smaller
+            ? uint256(sqrtPriceRefX96) * Q48 / sqrtPriceNewX96 // ref is smaller
             : uint256(sqrtPriceNewX96) * Q48 / sqrtPriceRefX96; // new is smaller
         uint256 ratioX96 = sqrtRatioX48 * sqrtRatioX48;
         // An extreme up-move can round ratioX96 down to 0; clamp so the division downstream never panics.
