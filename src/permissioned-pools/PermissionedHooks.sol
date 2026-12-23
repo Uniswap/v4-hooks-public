@@ -11,6 +11,7 @@ import {
 } from "@uniswap/v4-periphery/src/hooks/permissionedPools/interfaces/IPermissionsAdapterFactory.sol";
 import {IMsgSender} from "@uniswap/v4-periphery/src/interfaces/IMsgSender.sol";
 import {Hooks, IHooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
@@ -26,6 +27,7 @@ import {
 /// @title PermissionedHooks
 /// @notice Enforces per-currency allowlist on pools containing permissioned tokens.
 /// @dev Trusts wrapper-reported `msgSender()`; wrappers must be registered in adapter `allowedWrappers`.
+/// @dev Donations are disabled, and a pool must be initialized with a static LP fee below 100%.
 contract PermissionedHooks is IHooks, BaseHook {
     using StateLibrary for IPoolManager;
 
@@ -56,6 +58,8 @@ contract PermissionedHooks is IHooks, BaseHook {
     error SwappingDisabled();
     error NoVerifiedAdapter();
     error UnverifiedAdapter();
+    error LPFeeTooHigh(uint24 fee);
+    error DonationsDisabled();
 
     constructor(IPoolManager manager, IPermissionsAdapterFactory permissionsAdapterFactory) BaseHook(manager) {
         PERMISSIONS_ADAPTER_FACTORY = permissionsAdapterFactory;
@@ -67,11 +71,15 @@ contract PermissionedHooks is IHooks, BaseHook {
         permissions.beforeSwap = true;
         permissions.afterSwap = true;
         permissions.beforeAddLiquidity = true;
+        permissions.beforeDonate = true;
     }
 
     /// @dev Requires at least one pool currency to be a verified permissions adapter, and disallows
-    /// any pool currency that is an unverified permissions adapter.
+    /// any pool currency that is an unverified permissions adapter. Rejects an LP fee of 100% and a
+    /// dynamic-fee pool, whose fee field is `LPFeeLibrary.DYNAMIC_FEE_FLAG`.
     function _beforeInitialize(address, PoolKey calldata key, uint160) internal view override returns (bytes4) {
+        if (key.fee >= LPFeeLibrary.MAX_LP_FEE) revert LPFeeTooHigh(key.fee);
+
         address currency0 = Currency.unwrap(key.currency0);
         address currency1 = Currency.unwrap(key.currency1);
 
@@ -125,6 +133,16 @@ contract PermissionedHooks is IHooks, BaseHook {
     {
         selector = IHooks.beforeAddLiquidity.selector;
         _verifyAllowlist(IMsgSender(sender), key, selector);
+    }
+
+    /// @dev Rejects every donation, whoever the caller is.
+    function _beforeDonate(address, PoolKey calldata, uint256, uint256, bytes calldata)
+        internal
+        pure
+        override
+        returns (bytes4)
+    {
+        revert DonationsDisabled();
     }
 
     /// @dev checks if the sender is allowed to access both tokens in the pool

@@ -5,7 +5,7 @@ description: "Enforces per-currency allowlist on pools containing permissioned t
 
 # PermissionedHooks
 
-[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/09a9dc5f9a8f10d7c9ed275261a75201e9d2b48c/src/permissioned-pools/PermissionedHooks.sol)
+[Git Source](https://github.com/Uniswap/v4-hooks-public/blob/7af9fef86d4f875a9a187e223181e821042e11c5/src/permissioned-pools/PermissionedHooks.sol)
 
 **Inherits:** IHooks, [BaseHook](/src/base/abstract.BaseHook)
 
@@ -16,6 +16,12 @@ Enforces per-currency allowlist on pools containing permissioned tokens.
 <i>
 
 Trusts wrapper-reported `msgSender()`; wrappers must be registered in adapter `allowedWrappers`.
+
+</i>
+
+<i>
+
+Donations are disabled, and a pool must be initialized with a static LP fee below 100%.
 
 </i>
 
@@ -71,7 +77,8 @@ function getHookPermissions() public pure override returns (Hooks.Permissions me
 <i>
 
 Requires at least one pool currency to be a verified permissions adapter, and disallows
-any pool currency that is an unverified permissions adapter.
+any pool currency that is an unverified permissions adapter. Rejects an LP fee of 100% and a
+dynamic-fee pool, whose fee field is `LPFeeLibrary.DYNAMIC_FEE_FLAG`.
 
 </i>
 
@@ -195,6 +202,40 @@ function _beforeAddLiquidity(address sender, PoolKey calldata key, ModifyLiquidi
 | ---- | ---- | ----------- |
 | selector | `bytes4` |  |
 
+<a id="_beforedonate-address-poolkey-uint256-uint256-bytes"></a>
+
+### _beforeDonate
+
+<i>
+
+Rejects every donation, whoever the caller is.
+
+</i>
+
+```solidity
+function _beforeDonate(address, PoolKey calldata, uint256, uint256, bytes calldata)
+        internal
+        pure
+        override
+        returns (bytes4);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| _ | `address` |  |
+| _ | `PoolKey` |  |
+| _ | `uint256` |  |
+| _ | `uint256` |  |
+| _ | `bytes` |  |
+
+**Returns**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| &lt;none&gt; | `bytes4` |  |
+
 <a id="_verifyallowlist-imsgsender-poolkey-bytes4"></a>
 
 ### _verifyAllowlist
@@ -297,5 +338,23 @@ error NoVerifiedAdapter();
 
 ```solidity
 error UnverifiedAdapter();
+```
+
+### LPFeeTooHigh
+
+```solidity
+error LPFeeTooHigh(uint24 fee);
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| ---- | ---- | ----------- |
+| fee | `uint24` |  |
+
+### DonationsDisabled
+
+```solidity
+error DonationsDisabled();
 ```
 
